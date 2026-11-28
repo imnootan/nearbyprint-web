@@ -7,11 +7,15 @@ import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid,
   Tooltip, BarChart, Bar, Legend
 } from 'recharts'
+import type { User } from '@supabase/supabase-js'
 import { supabase, isShopLive } from './supabaseClient'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-const ADMIN_EMAIL = 'menootankumar@gmail.com'
+function isSuperAdminUser(user: User | null | undefined): boolean {
+  if (!user) return false
+  return user.app_metadata?.role === 'super_admin'
+}
 
 type AdminShopRow = {
   id?: string
@@ -32,7 +36,7 @@ type AdminJobMeta = {
 
 export default function AdminPanel() {
   const [authLoading, setAuthLoading] = useState(true)
-  const [userEmail, setUserEmail] = useState<string | null>(null)
+  const [currentUser, setCurrentUser] = useState<User | null>(null)
   const [emailInput, setEmailInput] = useState('')
   const [passwordInput, setPasswordInput] = useState('')
   const [authError, setAuthError] = useState('')
@@ -46,12 +50,12 @@ export default function AdminPanel() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
-      setUserEmail(data.session?.user?.email?.toLowerCase() || null)
+      setCurrentUser(data.session?.user ?? null)
       setAuthLoading(false)
     })
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUserEmail(session?.user?.email?.toLowerCase() || null)
+      setCurrentUser(session?.user ?? null)
       setAuthLoading(false)
     })
 
@@ -60,7 +64,8 @@ export default function AdminPanel() {
     }
   }, [])
 
-  const isAuthorizedAdmin = userEmail === ADMIN_EMAIL
+  const userEmail = currentUser?.email?.toLowerCase() || null
+  const isAuthorizedAdmin = isSuperAdminUser(currentUser)
 
   const fetchAdminData = async () => {
     if (!isAuthorizedAdmin) return
@@ -119,9 +124,11 @@ export default function AdminPanel() {
         password: passwordInput,
       })
       if (error) throw error
-      const signedEmail = data.user?.email?.toLowerCase() || ''
-      if (signedEmail !== ADMIN_EMAIL) {
-        setAuthError('Access Denied: This email is not authorized for Super Admin access.')
+      if (!isSuperAdminUser(data.user)) {
+        await supabase.auth.signOut()
+        setCurrentUser(null)
+        setPasswordInput('')
+        setAuthError('Access Denied: You do not have Super Admin privileges.')
       }
     } catch (err: unknown) {
       setAuthError(err instanceof Error ? err.message : 'Login failed')
@@ -132,7 +139,8 @@ export default function AdminPanel() {
 
   const handleSignOut = async () => {
     await supabase.auth.signOut()
-    setUserEmail(null)
+    setCurrentUser(null)
+    setPasswordInput('')
   }
 
   // Compute KPIs, 7-Day Daily Volume, and Shop-wise Usage (counts only)
@@ -263,9 +271,10 @@ export default function AdminPanel() {
             <Input
               type="email"
               required
+              autoComplete="email"
               value={emailInput}
               onChange={e => setEmailInput(e.target.value)}
-              placeholder="menootankumar@gmail.com"
+              placeholder="Enter admin email"
               className="bg-[#090d16] border-[#1e293b] text-xs"
             />
           </div>
@@ -275,9 +284,10 @@ export default function AdminPanel() {
             <Input
               type="password"
               required
+              autoComplete="current-password"
               value={passwordInput}
               onChange={e => setPasswordInput(e.target.value)}
-              placeholder="••••••••"
+              placeholder="Enter password"
               className="bg-[#090d16] border-[#1e293b] text-xs"
             />
           </div>

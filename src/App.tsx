@@ -159,11 +159,27 @@ function HostOption({
   )
 }
 
+function getDefaultPublicUrl(): string {
+  const envUrl = (import.meta as unknown as { env?: { VITE_PUBLIC_SITE_URL?: string } }).env?.VITE_PUBLIC_SITE_URL?.trim()
+  if (envUrl) return envUrl.replace(/\/$/, '')
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin.replace(/\/$/, '')
+  }
+  return ''
+}
+
 function sanitizePublicUrl(url: string | null | undefined): string {
-  if (!url) return 'https://nearbyprint-web.vercel.app'
+  const fallback = getDefaultPublicUrl()
+  if (!url) return fallback
   const trimmed = url.trim()
-  if (!trimmed || trimmed.includes('127.0.0.1') || trimmed.includes('localhost') || trimmed.includes(':1420')) {
-    return 'https://nearbyprint-web.vercel.app'
+  if (
+    !trimmed ||
+    trimmed.includes('127.0.0.1') ||
+    trimmed.includes('localhost') ||
+    trimmed.includes(':1420') ||
+    trimmed.includes('nearbyprint-web.vercel.app')
+  ) {
+    return fallback
   }
   return trimmed.replace(/\/$/, '')
 }
@@ -2297,15 +2313,15 @@ export default function App() {
               </div>
 
               <div>
-                <label className="font-semibold block mb-1">Public Web App Domain (Vercel Host)</label>
+                <label className="font-semibold block mb-1">Public Web App Domain</label>
                 <Input
                   value={publicAppUrl}
                   onChange={e => setPublicAppUrl(e.target.value)}
-                  placeholder="https://nearbyprint-web.vercel.app"
+                  placeholder={getDefaultPublicUrl() || 'https://nearbyprint.in'}
                   className="font-mono text-xs"
                 />
                 <span className="text-[11px] text-muted-foreground mt-0.5 block">
-                  Your live Vercel deployment URL (defaults to https://nearbyprint-web.vercel.app).
+                  Your live public deployment URL (defaults to VITE_PUBLIC_SITE_URL or current origin).
                 </span>
               </div>
             </div>
