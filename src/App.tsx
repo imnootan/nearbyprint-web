@@ -589,6 +589,18 @@ export default function App() {
           localStorage.setItem('nearby_owner_name', rec.owner_name || '')
           localStorage.setItem('nearby_shop_configured', 'true')
           localStorage.setItem('nearby_shop_locked', 'true')
+        } else {
+          // New user or no shop linked to this email yet: unlock Shop ID so they can enter their own!
+          setShopId('')
+          setShopName('')
+          setOwnerName('')
+          setShopLocked(false)
+          setShowShopModal(true)
+          localStorage.removeItem('nearby_shop_unique_id')
+          localStorage.removeItem('nearby_shop_name')
+          localStorage.removeItem('nearby_owner_name')
+          localStorage.removeItem('nearby_shop_configured')
+          localStorage.removeItem('nearby_shop_locked')
         }
       } catch {
         // Fallback: if user_id column isn't migrated yet, keep localStorage shop
@@ -638,19 +650,70 @@ export default function App() {
     setAuthBusy(true)
     try {
       if (authMode === 'login') {
-        const { error } = await supabase.auth.signInWithPassword({
+        const { data, error } = await supabase.auth.signInWithPassword({
           email: authEmail.trim(),
           password: authPassword,
         })
         if (error) throw error
+        // If user provided a Shop ID on login and doesn't have one yet, prefill it unlocked
+        if (data.user && shopId.trim()) {
+          const { data: existing } = await supabase
+            .from('shops')
+            .select('shop_unique_id')
+            .eq('user_id', data.user.id)
+            .maybeSingle()
+          if (!existing) {
+            const cleanId = shopId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_')
+            const finalShopName = shopName.trim() || cleanId.replace(/_/g, ' ').toUpperCase()
+            await supabase.from('shops').upsert(
+              {
+                user_id: data.user.id,
+                shop_unique_id: cleanId,
+                shop_name: finalShopName,
+                owner_name: ownerName.trim() || 'Store Counter',
+                last_active_at: new Date().toISOString(),
+              },
+              { onConflict: 'shop_unique_id' }
+            )
+            setShopId(cleanId)
+            setShopName(finalShopName)
+            setShopLocked(true)
+            setShowShopModal(false)
+            localStorage.setItem('nearby_shop_unique_id', cleanId)
+            localStorage.setItem('nearby_shop_name', finalShopName)
+            localStorage.setItem('nearby_shop_configured', 'true')
+            localStorage.setItem('nearby_shop_locked', 'true')
+          }
+        }
       } else {
+        const cleanId = shopId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_')
+        if (!cleanId) {
+          throw new Error('Please enter a Permanent Shop Unique ID (e.g. my_print_shop).')
+        }
+        const finalShopName = shopName.trim() || cleanId.replace(/_/g, ' ').toUpperCase()
         const { data, error } = await supabase.auth.signUp({
           email: authEmail.trim(),
           password: authPassword,
         })
         if (error) throw error
+        if (data.user) {
+          await supabase.from('shops').upsert(
+            {
+              user_id: data.user.id,
+              shop_unique_id: cleanId,
+              shop_name: finalShopName,
+              owner_name: ownerName.trim() || 'Store Counter',
+              last_active_at: new Date().toISOString(),
+            },
+            { onConflict: 'shop_unique_id' }
+          )
+          localStorage.setItem('nearby_shop_unique_id', cleanId)
+          localStorage.setItem('nearby_shop_name', finalShopName)
+          localStorage.setItem('nearby_shop_configured', 'true')
+          localStorage.setItem('nearby_shop_locked', 'true')
+        }
         if (!data.session) {
-          setAuthMessage('Account created! Please check your email to verify, or sign in now.')
+          setAuthMessage('Account & Shop ID created! Please check your email to verify, or sign in now.')
           setAuthMode('login')
         }
       }
@@ -664,6 +727,15 @@ export default function App() {
   const handleSignOut = async () => {
     await supabase.auth.signOut()
     setAuthSession(null)
+    setShopId('')
+    setShopName('')
+    setOwnerName('')
+    setShopLocked(false)
+    localStorage.removeItem('nearby_shop_unique_id')
+    localStorage.removeItem('nearby_shop_name')
+    localStorage.removeItem('nearby_owner_name')
+    localStorage.removeItem('nearby_shop_configured')
+    localStorage.removeItem('nearby_shop_locked')
     setShowSettings(false)
   }
 
@@ -1228,6 +1300,54 @@ export default function App() {
                 className="text-xs"
               />
             </div>
+            {authMode === 'signup' ? (
+              <>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-semibold">Shop Name <span className="text-red-500">*</span></label>
+                  <Input
+                    type="text"
+                    required
+                    value={shopName}
+                    onChange={e => {
+                      const val = e.target.value
+                      setShopName(val)
+                      if (!shopId || shopId === shopName.toLowerCase().replace(/[^a-z0-9]/g, '_')) {
+                        setShopId(val.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, ''))
+                      }
+                    }}
+                    placeholder="e.g. Nootan Prints"
+                    className="text-xs"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-semibold">Permanent Shop Unique ID <span className="text-red-500">*</span></label>
+                  <Input
+                    type="text"
+                    required
+                    value={shopId}
+                    onChange={e => setShopId(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))}
+                    placeholder="e.g. nootan_prints"
+                    className="font-mono text-xs"
+                  />
+                  <span className="text-[10px] text-muted-foreground">
+                    Used for your permanent QR link (cannot be changed later).
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold text-muted-foreground">
+                  Shop Unique ID <span className="font-normal">(Only if not created yet)</span>
+                </label>
+                <Input
+                  type="text"
+                  value={shopId}
+                  onChange={e => setShopId(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))}
+                  placeholder="Optional for existing accounts"
+                  className="font-mono text-xs"
+                />
+              </div>
+            )}
             <Button
               type="submit"
               disabled={authBusy}
@@ -2415,7 +2535,7 @@ export default function App() {
             <div className="p-5 overflow-y-auto flex flex-col gap-4 text-xs">
               <div className="p-4 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex flex-col gap-1.5">
                 <span className="font-bold text-sm text-indigo-500">
-                  NearbyPrint Support — Developed by Nootan Kumar (Korba, Chhattisgarh)
+                  NearbyPrint Support — Developed by Nootan Kumar
                 </span>
                 <p className="text-muted-foreground leading-relaxed">
                   Commercial SaaS Print Counter &amp; LAN Printer Bridge for Indian Print Shops &amp; CSC Centers.
@@ -2424,7 +2544,7 @@ export default function App() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <a
-                  href="mailto:imnootan@gmail.com"
+                  href="mailto:imnootan@outlook.in"
                   className="p-3 rounded-xl bg-muted/40 border border-border hover:border-indigo-500/50 transition-colors flex items-center gap-3"
                 >
                   <div className="p-2 rounded-lg bg-indigo-500/15 text-indigo-500">
@@ -2432,21 +2552,24 @@ export default function App() {
                   </div>
                   <div className="min-w-0">
                     <span className="block font-semibold text-foreground">Email Support</span>
-                    <span className="text-[11px] text-indigo-500 font-mono truncate block">imnootan@gmail.com</span>
+                    <span className="text-[11px] text-indigo-500 font-mono truncate block">imnootan@outlook.in</span>
                   </div>
                 </a>
 
-                <div className="p-3 rounded-xl bg-muted/40 border border-border flex items-center gap-3">
-                  <div className="p-2 rounded-lg bg-emerald-500/15 text-emerald-500">
-                    <MessageSquare className="w-4 h-4" />
+                <a
+                  href="https://instagram.com/withnootan"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="p-3 rounded-xl bg-muted/40 border border-border hover:border-pink-500/50 transition-colors flex items-center gap-3"
+                >
+                  <div className="p-2 rounded-lg bg-pink-500/15 text-pink-500">
+                    <ExternalLink className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <span className="block font-semibold text-foreground">WhatsApp / Call Support</span>
-                    <span className="text-[11px] text-muted-foreground font-mono flex items-center gap-1">
-                      <Phone className="w-3 h-3" /> +91-XXXXXXXXXX (10AM–7PM)
-                    </span>
+                    <span className="block font-semibold text-foreground">Instagram</span>
+                    <span className="text-[11px] text-pink-500 font-mono truncate block">@withnootan</span>
                   </div>
-                </div>
+                </a>
               </div>
 
               <div className="flex flex-col gap-2">
