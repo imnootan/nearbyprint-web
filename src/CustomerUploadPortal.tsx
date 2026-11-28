@@ -344,6 +344,7 @@ export default function CustomerUploadPortal() {
   // Document mode state
   const [selectedDocFile, setSelectedDocFile] = useState<File | null>(null)
   const [docImageObj, setDocImageObj] = useState<HTMLImageElement | null>(null)
+  const [docProcessed, setDocProcessed] = useState<HTMLImageElement | null>(null)
   const [docPreviewUrl, setDocPreviewUrl] = useState<string>('')
 
   // Card images state
@@ -417,6 +418,25 @@ export default function CustomerUploadPortal() {
     }, 60)
     return () => clearTimeout(timer)
   }, [backOriginal, backRotation, docFilter, processCard])
+
+  useEffect(() => {
+    if (!docImageObj) {
+      setDocProcessed(null)
+      return
+    }
+    if (docFilter === 'original') {
+      setDocProcessed(docImageObj)
+      setDocPreviewUrl(docImageObj.src)
+      return
+    }
+    const timer = setTimeout(() => {
+      processCard(docImageObj, 0, docFilter, img => {
+        setDocProcessed(img)
+        setDocPreviewUrl(img.src)
+      })
+    }, 60)
+    return () => clearTimeout(timer)
+  }, [docImageObj, docFilter, processCard])
 
   // Helper for round rectangles on canvas
   const drawRoundRect = (
@@ -1129,6 +1149,41 @@ export default function CustomerUploadPortal() {
     })
   }
 
+  // Render Document/Photo onto 300 DPI Sheet (A4 / Legal / 4x6) with active filter
+  const generateHighResDocBlob = async (): Promise<Blob> => {
+    const src = docProcessed || docImageObj
+    if (!src) return selectedDocFile!
+    const printCanvas = document.createElement('canvas')
+    const isLandscape = orientation === 'landscape'
+    const spec = getPaperSpec(paperSize, isLandscape)
+
+    printCanvas.width = spec.printW
+    printCanvas.height = spec.printH
+    const ctx = printCanvas.getContext('2d')!
+    const w = printCanvas.width
+    const h = printCanvas.height
+
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, w, h)
+
+    const srcW = src.naturalWidth || src.width
+    const srcH = src.naturalHeight || src.height
+    const margin = paperSize === '4x6' ? 0 : Math.round(Math.min(w, h) * 0.03)
+    const maxW = w - margin * 2
+    const maxH = h - margin * 2
+    const scale = Math.min(maxW / srcW, maxH / srcH)
+    const drawW = Math.round(srcW * scale)
+    const drawH = Math.round(srcH * scale)
+    const drawX = Math.round((w - drawW) / 2)
+    const drawY = Math.round((h - drawH) / 2)
+
+    ctx.drawImage(src, drawX, drawY, drawW, drawH)
+
+    return new Promise((resolve) => {
+      printCanvas.toBlob(blob => resolve(blob!), 'image/jpeg', 0.95)
+    })
+  }
+
   // -------------------------------------------------------------
   // Submit Print Job directly to Supabase Cloud
   // -------------------------------------------------------------
@@ -1159,8 +1214,14 @@ export default function CustomerUploadPortal() {
       }
       setIsSubmitting(true)
       setSubmitProgress(20)
-      payloadBlob = selectedDocFile
-      fileName = selectedDocFile.name
+      if (docImageObj) {
+        payloadBlob = await generateHighResDocBlob()
+        const baseName = selectedDocFile.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_')
+        fileName = `${baseName}_${paperSize}.jpg`
+      } else {
+        payloadBlob = selectedDocFile
+        fileName = selectedDocFile.name
+      }
     }
 
     try {

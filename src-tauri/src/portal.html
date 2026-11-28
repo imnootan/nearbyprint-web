@@ -1412,6 +1412,8 @@
       e.target.value = '';
     });
 
+    let docProcessedCanvas = null;
+
     function processDocImage() {
       if (!docImageObj) return;
       const canvas = document.createElement('canvas');
@@ -1420,16 +1422,52 @@
       const ctx = canvas.getContext('2d');
       ctx.drawImage(docImageObj, 0, 0);
       applyAdobeScanFilter(canvas, docFilter);
-      canvas.toBlob((blob) => {
-        if (blob) {
-          selectedFile = new File([blob], selectedFile.name, { type: 'image/jpeg' });
-        }
-      }, 'image/jpeg', 0.95);
+      docProcessedCanvas = canvas;
+      const thumb = document.getElementById('docPreviewThumb');
+      if (thumb) {
+        thumb.src = canvas.toDataURL('image/jpeg', 0.85);
+        thumb.style.display = 'block';
+      }
+    }
+
+    async function generateHighResDocBlob() {
+      const src = docProcessedCanvas || docImageObj;
+      if (!src) return selectedFile;
+      const printCanvas = document.createElement('canvas');
+      const isLandscape = orientation === 'landscape';
+      const spec = getPaperSpec(paperSize, isLandscape);
+
+      printCanvas.width = spec.printW;
+      printCanvas.height = spec.printH;
+      const ctx = printCanvas.getContext('2d');
+      const w = printCanvas.width;
+      const h = printCanvas.height;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+
+      const srcW = src.width;
+      const srcH = src.height;
+      const margin = paperSize === '4x6' ? 0 : Math.round(Math.min(w, h) * 0.03);
+      const maxW = w - margin * 2;
+      const maxH = h - margin * 2;
+      const scale = Math.min(maxW / srcW, maxH / srcH);
+      const drawW = Math.round(srcW * scale);
+      const drawH = Math.round(srcH * scale);
+      const drawX = Math.round((w - drawW) / 2);
+      const drawY = Math.round((h - drawH) / 2);
+
+      ctx.drawImage(src, drawX, drawY, drawW, drawH);
+
+      return new Promise((resolve) => {
+        printCanvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.95);
+      });
     }
 
     function clearFile() {
       selectedFile = null;
       docImageObj = null;
+      docProcessedCanvas = null;
       fileInput.value = '';
       const thumb = document.getElementById('docPreviewThumb');
       if (thumb) {
@@ -2435,8 +2473,14 @@
           alert(t.alertSelectDoc);
           return;
         }
-        payloadBlob = selectedFile;
-        filename = selectedFile.name;
+        if (docImageObj) {
+          payloadBlob = await generateHighResDocBlob();
+          const baseName = selectedFile.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+          filename = `${baseName}_${paperSize}.jpg`;
+        } else {
+          payloadBlob = selectedFile;
+          filename = selectedFile.name;
+        }
       }
 
       const submitBtn = document.getElementById('submitBtn');

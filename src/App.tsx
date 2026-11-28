@@ -896,6 +896,9 @@ export default function App() {
   }
 
   const upsertJob = (job: PrintJob) => {
+    // Cloud jobs are already tracked via Supabase state in handleAcceptCloudJob;
+    // ignore local Tauri job_updated echoes so each cloud print shows only once.
+    if (job.channel === 'cloud') return
     setJobs(prev =>
       prev.some(j => j.id === job.id)
         ? prev.map(j => (j.id === job.id ? job : j))
