@@ -15,7 +15,7 @@ import { Switch } from '@/components/ui/switch'
 import { Input } from '@/components/ui/input'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, UnlistenFn } from '@tauri-apps/api/event'
-import { openPath } from '@tauri-apps/plugin-opener'
+import { openPath, openUrl } from '@tauri-apps/plugin-opener'
 import { supabase, ShopRecord, CloudPrintJob, deleteTempDoc } from './supabaseClient'
 
 type JobStatus = 'pending' | 'printing' | 'completed' | 'error' | 'canceled'
@@ -265,15 +265,20 @@ export default function App() {
   const [latestRelease, setLatestRelease] = useState<{ tag: string; url: string; name?: string } | null>(null)
   const [updateError, setUpdateError] = useState('')
 
-  // Shop Owner Auth & Permanent Shop ID Lock
+  // Shop Owner Google Auth & Permanent Shop ID Lock
   const [authLoading, setAuthLoading] = useState(true)
   const [authSession, setAuthSession] = useState<Session | null>(null)
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login')
-  const [authEmail, setAuthEmail] = useState('')
-  const [authPassword, setAuthPassword] = useState('')
   const [authError, setAuthError] = useState('')
-  const [authMessage, setAuthMessage] = useState('')
   const [authBusy, setAuthBusy] = useState(false)
+  const [needsShopSetup, setNeedsShopSetup] = useState(false)
+  const [onboardingError, setOnboardingError] = useState('')
+  const [deviceId] = useState<string>(() => {
+    const saved = localStorage.getItem('nearby_device_id')
+    if (saved) return saved
+    const generated = `pc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+    localStorage.setItem('nearby_device_id', generated)
+    return generated
+  })
   const [shopLocked, setShopLocked] = useState<boolean>(() => {
     const savedId = localStorage.getItem('nearby_shop_unique_id')
     const isConfigured = localStorage.getItem('nearby_shop_configured') === 'true'
@@ -587,6 +592,7 @@ export default function App() {
           setShopName(rec.shop_name || '')
           setOwnerName(rec.owner_name || '')
           setShopLocked(true)
+          setNeedsShopSetup(false)
           setShowShopModal(false)
           localStorage.setItem('nearby_shop_unique_id', rec.shop_unique_id)
           localStorage.setItem('nearby_shop_name', rec.shop_name || '')
@@ -594,12 +600,13 @@ export default function App() {
           localStorage.setItem('nearby_shop_configured', 'true')
           localStorage.setItem('nearby_shop_locked', 'true')
         } else {
-          // New user or no shop linked to this email yet: unlock Shop ID so they can enter their own!
+          // New Google User: show First-Time Shop Setup screen
           setShopId('')
           setShopName('')
-          setOwnerName('')
+          setOwnerName(session.user.user_metadata?.full_name || '')
           setShopLocked(false)
-          setShowShopModal(true)
+          setNeedsShopSetup(true)
+          setShowShopModal(false)
           localStorage.removeItem('nearby_shop_unique_id')
           localStorage.removeItem('nearby_shop_name')
           localStorage.removeItem('nearby_owner_name')
@@ -607,7 +614,7 @@ export default function App() {
           localStorage.removeItem('nearby_shop_locked')
         }
       } catch {
-        // Fallback: if user_id column isn't migrated yet, keep localStorage shop
+        setNeedsShopSetup(true)
       } finally {
         setAuthLoading(false)
       }
@@ -626,10 +633,65 @@ export default function App() {
     }
   }, [])
 
+  // Listen for Tauri Desktop OAuth callback from system browser
+  useEffect(() => {
+    if (!isTauri) return
+    let unlisten: UnlistenFn | undefined
+    let cancelled = false
+
+    listen<{ code?: string; search?: string; hash?: string }>('oauth-callback', async event => {
+      if (cancelled) return
+      try {
+        setAuthBusy(true)
+        setAuthError('')
+        const payload = event.payload || {}
+        let code = payload.code || ''
+        if (!code && payload.search) {
+          const params = new URLSearchParams(payload.search)
+          code = params.get('code') || ''
+          const errDesc = params.get('error_description') || params.get('error')
+          if (errDesc) throw new Error(errDesc)
+        }
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code)
+          if (error) throw error
+          return
+        }
+        if (payload.hash) {
+          const hashStr = payload.hash.startsWith('#') ? payload.hash.slice(1) : payload.hash
+          const hashParams = new URLSearchParams(hashStr)
+          const access_token = hashParams.get('access_token')
+          const refresh_token = hashParams.get('refresh_token')
+          if (access_token && refresh_token) {
+            const { error } = await supabase.auth.setSession({ access_token, refresh_token })
+            if (error) throw error
+            return
+          }
+          const errDesc = hashParams.get('error_description') || hashParams.get('error')
+          if (errDesc) throw new Error(errDesc)
+        }
+      } catch (err: unknown) {
+        setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed')
+      } finally {
+        setAuthBusy(false)
+      }
+    })
+      .then(fn => {
+        if (cancelled) fn()
+        else unlisten = fn
+      })
+      .catch(e => console.error('Failed to listen oauth-callback:', e))
+
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
+  }, [isTauri])
+
   // Desktop App Heartbeat: Update shops.last_active_at every 30 seconds while app is open
   useEffect(() => {
     const activeShopId = (shopId || '').trim().toLowerCase()
-    if (!activeShopId || !authSession?.user) return
+    if (!activeShopId || !authSession?.user || needsShopSetup) return
 
     const sendHeartbeat = async () => {
       try {
@@ -645,92 +707,143 @@ export default function App() {
     sendHeartbeat()
     const hb = setInterval(sendHeartbeat, 30_000)
     return () => clearInterval(hb)
-  }, [shopId, authSession?.user?.id])
+  }, [shopId, authSession?.user?.id, needsShopSetup])
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleGoogleLogin = async () => {
     setAuthError('')
-    setAuthMessage('')
     setAuthBusy(true)
     try {
-      if (authMode === 'login') {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: authEmail.trim(),
-          password: authPassword,
+      if (isTauri) {
+        const callbackUrl = await invoke<string>('start_google_oauth')
+        const { data, error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: callbackUrl,
+            skipBrowserRedirect: true,
+          },
         })
         if (error) throw error
-        // If user provided a Shop ID on login and doesn't have one yet, prefill it unlocked
-        if (data.user && shopId.trim()) {
-          const { data: existing } = await supabase
-            .from('shops')
-            .select('shop_unique_id')
-            .eq('user_id', data.user.id)
-            .maybeSingle()
-          if (!existing) {
-            const cleanId = shopId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_')
-            const finalShopName = shopName.trim() || cleanId.replace(/_/g, ' ').toUpperCase()
-            await supabase.from('shops').upsert(
-              {
-                user_id: data.user.id,
-                shop_unique_id: cleanId,
-                shop_name: finalShopName,
-                owner_name: ownerName.trim() || 'Store Counter',
-                last_active_at: new Date().toISOString(),
-              },
-              { onConflict: 'shop_unique_id' }
-            )
-            setShopId(cleanId)
-            setShopName(finalShopName)
-            setShopLocked(true)
-            setShowShopModal(false)
-            localStorage.setItem('nearby_shop_unique_id', cleanId)
-            localStorage.setItem('nearby_shop_name', finalShopName)
-            localStorage.setItem('nearby_shop_configured', 'true')
-            localStorage.setItem('nearby_shop_locked', 'true')
-          }
+        if (data?.url) {
+          await openUrl(data.url)
+        } else {
+          throw new Error('Could not generate Google login URL')
         }
       } else {
-        const cleanId = shopId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_')
-        if (!cleanId) {
-          throw new Error('Please enter a Permanent Shop Unique ID (e.g. my_print_shop).')
-        }
-        const finalShopName = shopName.trim() || cleanId.replace(/_/g, ' ').toUpperCase()
-        const { data, error } = await supabase.auth.signUp({
-          email: authEmail.trim(),
-          password: authPassword,
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: `${window.location.origin}/shop-panel`,
+          },
         })
         if (error) throw error
-        if (data.user) {
-          await supabase.from('shops').upsert(
+      }
+    } catch (err: unknown) {
+      setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed')
+      setAuthBusy(false)
+    }
+  }
+
+  const handleOnboardingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!authSession?.user) return
+    setOnboardingError('')
+
+    const trimmedShopName = shopName.trim()
+    const cleanId = shopId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_')
+
+    if (!trimmedShopName) {
+      setOnboardingError('Please enter your Shop Name.')
+      return
+    }
+    if (!/^[a-z0-9_]{3,40}$/.test(cleanId)) {
+      setOnboardingError('Unique Shop ID must be 3–40 characters (lowercase letters, numbers, and _ only).')
+      return
+    }
+
+    setIsSavingShop(true)
+    try {
+      // Check if this Unique Shop ID is already taken by another user
+      const { data: existingShop, error: checkErr } = await supabase
+        .from('shops')
+        .select('shop_unique_id, user_id')
+        .eq('shop_unique_id', cleanId)
+        .maybeSingle()
+
+      if (checkErr) throw checkErr
+
+      if (existingShop && (existingShop as ShopRecord).user_id && (existingShop as ShopRecord).user_id !== authSession.user.id) {
+        setOnboardingError(`"${cleanId}" is already taken by another shop. Please choose a different Unique Shop ID.`)
+        setIsSavingShop(false)
+        return
+      }
+
+      if (existingShop && !(existingShop as ShopRecord).user_id) {
+        setOnboardingError(`"${cleanId}" is already registered. Please choose a different Unique Shop ID.`)
+        setIsSavingShop(false)
+        return
+      }
+
+      const cleanUrl = sanitizePublicUrl(publicAppUrl)
+      const resolvedOwner = ownerName.trim() || authSession.user.user_metadata?.full_name || 'Store Counter'
+
+      const fullPayload: Record<string, unknown> = {
+        user_id: authSession.user.id,
+        email: authSession.user.email || '',
+        device_id: deviceId,
+        shop_unique_id: cleanId,
+        shop_name: trimmedShopName,
+        owner_name: resolvedOwner,
+        last_active_at: new Date().toISOString(),
+      }
+
+      let { error: insertErr } = await supabase
+        .from('shops')
+        .upsert(fullPayload, { onConflict: 'shop_unique_id' })
+
+      // Graceful fallback if optional columns (email, device_id) haven't been migrated yet
+      if (insertErr && (insertErr.message?.includes('email') || insertErr.message?.includes('device_id'))) {
+        const retry = await supabase
+          .from('shops')
+          .upsert(
             {
-              user_id: data.user.id,
+              user_id: authSession.user.id,
               shop_unique_id: cleanId,
-              shop_name: finalShopName,
-              owner_name: ownerName.trim() || 'Store Counter',
+              shop_name: trimmedShopName,
+              owner_name: resolvedOwner,
               last_active_at: new Date().toISOString(),
             },
             { onConflict: 'shop_unique_id' }
           )
-          localStorage.setItem('nearby_shop_unique_id', cleanId)
-          localStorage.setItem('nearby_shop_name', finalShopName)
-          localStorage.setItem('nearby_shop_configured', 'true')
-          localStorage.setItem('nearby_shop_locked', 'true')
-        }
-        if (!data.session) {
-          setAuthMessage('Account & Shop ID created! Please check your email to verify, or sign in now.')
-          setAuthMode('login')
-        }
+        insertErr = retry.error
       }
+
+      if (insertErr) throw insertErr
+
+      localStorage.setItem('nearby_shop_unique_id', cleanId)
+      localStorage.setItem('nearby_shop_name', trimmedShopName)
+      localStorage.setItem('nearby_owner_name', resolvedOwner)
+      localStorage.setItem('nearby_public_app_url', cleanUrl)
+      localStorage.setItem('nearby_shop_configured', 'true')
+      localStorage.setItem('nearby_shop_locked', 'true')
+
+      setShopId(cleanId)
+      setShopName(trimmedShopName)
+      setOwnerName(resolvedOwner)
+      setPublicAppUrl(cleanUrl)
+      setShopLocked(true)
+      setNeedsShopSetup(false)
+      setShowShopModal(false)
     } catch (err: unknown) {
-      setAuthError(err instanceof Error ? err.message : 'Authentication failed')
+      setOnboardingError(err instanceof Error ? err.message : 'Failed to save shop details')
     } finally {
-      setAuthBusy(false)
+      setIsSavingShop(false)
     }
   }
 
   const handleSignOut = async () => {
     await supabase.auth.signOut()
     setAuthSession(null)
+    setNeedsShopSetup(false)
     setShopId('')
     setShopName('')
     setOwnerName('')
@@ -1286,133 +1399,135 @@ export default function App() {
   if (!authSession) {
     return (
       <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
-        <div className="w-full max-w-sm bg-card border border-border rounded-2xl p-6 shadow-2xl flex flex-col gap-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-indigo-500/15 text-indigo-500 rounded-xl border border-indigo-500/30">
-              <Printer className="w-6 h-6" />
+        <div className="w-full max-w-sm bg-card border border-border rounded-2xl p-6 shadow-2xl flex flex-col gap-5 text-center">
+          <div className="flex flex-col items-center gap-3">
+            <div className="p-3 bg-indigo-500/15 text-indigo-500 rounded-2xl border border-indigo-500/30">
+              <Printer className="w-8 h-8" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight">NearbyPrint</h1>
+              <div className="flex items-center justify-center gap-2">
+                <h1 className="text-xl font-bold tracking-tight">NearbyPrint</h1>
                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-500 border border-indigo-500/30">
                   BETA
                 </span>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {authMode === 'login' ? 'Shop Owner Sign In' : 'Create Shop Owner Account'}
+              <p className="text-xs text-muted-foreground mt-1">
+                Sign in with Google to access your Shop Counter &amp; Permanent QR
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 bg-muted/60 p-1 rounded-xl border border-border text-xs">
-            <button
-              type="button"
-              onClick={() => { setAuthMode('login'); setAuthError(''); setAuthMessage('') }}
-              className={`py-1.5 rounded-lg font-semibold transition-all ${authMode === 'login' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => { setAuthMode('signup'); setAuthError(''); setAuthMessage('') }}
-              className={`py-1.5 rounded-lg font-semibold transition-all ${authMode === 'signup' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}
-            >
-              Sign Up
-            </button>
-          </div>
-
           {authError && (
-            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs font-medium">
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs font-medium text-left">
               {authError}
             </div>
           )}
-          {authMessage && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-medium">
-              {authMessage}
+
+          <Button
+            type="button"
+            onClick={handleGoogleLogin}
+            disabled={authBusy}
+            className="w-full h-11 bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 font-semibold text-sm gap-3 shadow-sm"
+          >
+            {authBusy ? (
+              <Loader2 className="w-4 h-4 animate-spin text-slate-700" />
+            ) : (
+              <svg className="w-5 h-5" viewBox="0 0 24 24">
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+              </svg>
+            )}
+            <span>{authBusy ? 'Opening Google Sign-In…' : 'Continue with Google'}</span>
+          </Button>
+
+          <p className="text-[11px] text-muted-foreground">
+            {isTauri
+              ? 'Your system browser will open to complete Google login.'
+              : 'Secure one-click Google authentication.'}
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  if (needsShopSetup) {
+    return (
+      <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
+        <form
+          onSubmit={handleOnboardingSubmit}
+          className="w-full max-w-md bg-card border border-border rounded-2xl p-6 shadow-2xl flex flex-col gap-4"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-indigo-500/15 text-indigo-500 rounded-xl border border-indigo-500/30">
+                <Store className="w-6 h-6" />
+              </div>
+              <div>
+                <h1 className="text-base font-bold">Setup Your Print Shop</h1>
+                <p className="text-[11px] text-muted-foreground">
+                  Signed in as <span className="font-mono text-foreground">{authSession.user.email}</span>
+                </p>
+              </div>
+            </div>
+            <Button type="button" variant="ghost" size="sm" onClick={handleSignOut} className="text-xs text-muted-foreground gap-1">
+              <LogOut className="w-3.5 h-3.5" /> Sign Out
+            </Button>
+          </div>
+
+          {onboardingError && (
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs font-medium">
+              {onboardingError}
             </div>
           )}
 
-          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold">Email Address</label>
-              <Input
-                type="email"
-                required
-                value={authEmail}
-                onChange={e => setAuthEmail(e.target.value)}
-                placeholder="shop@example.com"
-                className="text-xs"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold">Password</label>
-              <Input
-                type="password"
-                required
-                minLength={6}
-                value={authPassword}
-                onChange={e => setAuthPassword(e.target.value)}
-                placeholder="••••••••"
-                className="text-xs"
-              />
-            </div>
-            {authMode === 'signup' ? (
-              <>
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-semibold">Shop Name <span className="text-red-500">*</span></label>
-                  <Input
-                    type="text"
-                    required
-                    value={shopName}
-                    onChange={e => {
-                      const val = e.target.value
-                      setShopName(val)
-                      if (!shopId || shopId === shopName.toLowerCase().replace(/[^a-z0-9]/g, '_')) {
-                        setShopId(val.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, ''))
-                      }
-                    }}
-                    placeholder="e.g. Nootan Prints"
-                    className="text-xs"
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-semibold">Permanent Shop Unique ID <span className="text-red-500">*</span></label>
-                  <Input
-                    type="text"
-                    required
-                    value={shopId}
-                    onChange={e => setShopId(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))}
-                    placeholder="e.g. nootan_prints"
-                    className="font-mono text-xs"
-                  />
-                  <span className="text-[10px] text-muted-foreground">
-                    Used for your permanent QR link (cannot be changed later).
-                  </span>
-                </div>
-              </>
-            ) : (
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-semibold text-muted-foreground">
-                  Shop Unique ID <span className="font-normal">(Only if not created yet)</span>
-                </label>
-                <Input
-                  type="text"
-                  value={shopId}
-                  onChange={e => setShopId(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))}
-                  placeholder="Optional for existing accounts"
-                  className="font-mono text-xs"
-                />
-              </div>
-            )}
-            <Button
-              type="submit"
-              disabled={authBusy}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs h-10 mt-1"
-            >
-              {authBusy ? 'Please wait…' : authMode === 'login' ? 'Sign In to Shop Counter' : 'Create Shop Account'}
-            </Button>
-          </form>
-        </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold">
+              Shop Name <span className="text-red-500">*</span>
+            </label>
+            <Input
+              type="text"
+              required
+              value={shopName}
+              onChange={e => {
+                const val = e.target.value
+                setShopName(val)
+                if (!shopId || shopId === shopName.toLowerCase().replace(/[^a-z0-9]/g, '_')) {
+                  setShopId(val.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, ''))
+                }
+              }}
+              placeholder="e.g. Nootan Digital Studio"
+              className="text-xs h-10"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold">
+              Unique Shop ID <span className="text-red-500">*</span>
+            </label>
+            <Input
+              type="text"
+              required
+              value={shopId}
+              onChange={e => setShopId(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))}
+              placeholder="e.g. nootan_prints"
+              className="font-mono text-xs h-10"
+            />
+            <span className="text-[11px] text-muted-foreground">
+              Only lowercase letters, numbers &amp; underscore (<span className="font-mono">_</span>). Once saved, it will be permanently locked.
+            </span>
+          </div>
+
+          <Button
+            type="submit"
+            disabled={isSavingShop}
+            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs h-10 mt-1 gap-1.5"
+          >
+            {isSavingShop ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+            {isSavingShop ? 'Checking & Saving…' : 'Create Permanent Shop & Open Dashboard'}
+          </Button>
+        </form>
       </div>
     )
   }

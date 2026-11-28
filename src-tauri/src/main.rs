@@ -2365,6 +2365,88 @@ async fn submit_cloud_job(
     Ok(job_id)
 }
 
+#[tauri::command]
+async fn start_google_oauth(app: tauri::AppHandle) -> Result<String, String> {
+    let listener = match tokio::net::TcpListener::bind("127.0.0.1:8639").await {
+        Ok(l) => l,
+        Err(_) => tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| format!("Failed to bind OAuth callback port: {e}"))?,
+    };
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("Failed to read OAuth callback port: {e}"))?
+        .port();
+    let callback_url = format!("http://127.0.0.1:{port}/auth/callback");
+
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let shutdown_tx = Arc::new(Mutex::new(Some(shutdown_tx)));
+
+    let app_get = app.clone();
+    let tx_get = shutdown_tx.clone();
+    let app_post = app.clone();
+    let tx_post = shutdown_tx.clone();
+
+    let router = axum::Router::new()
+        .route(
+            "/auth/callback",
+            axum::routing::get(move |axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>| {
+                let app_c = app_get.clone();
+                let tx_c = tx_get.clone();
+                async move {
+                    if let Some(code) = params.get("code") {
+                        let _ = app_c.emit(
+                            "oauth-callback",
+                            serde_json::json!({ "code": code }),
+                        );
+                        if let Some(w) = app_c.get_webview_window("main") {
+                            let _ = w.set_focus();
+                        }
+                        if let Some(tx) = tx_c.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        return axum::response::Html(
+                            "<!DOCTYPE html><html><head><meta charset='utf-8'><title>NearbyPrint Login</title></head><body style='font-family:system-ui;background:#090d16;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'><div style='text-align:center;background:#131b2e;padding:32px 40px;border-radius:16px;border:1px solid #1e293b;'><h2 style='margin:0 0 8px;color:#34d399;'>Login Successful!</h2><p style='margin:0;color:#94a3b8;font-size:14px;'>You can close this browser tab and return to NearbyPrint.</p></div></body></html>".to_string(),
+                        );
+                    }
+
+                    axum::response::Html(
+                        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>NearbyPrint Login</title></head><body style='font-family:system-ui;background:#090d16;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'><div id='msg' style='text-align:center;background:#131b2e;padding:32px 40px;border-radius:16px;border:1px solid #1e293b;'><h2 style='margin:0 0 8px;color:#60a5fa;'>Completing Sign In...</h2><p style='margin:0;color:#94a3b8;font-size:14px;'>Returning to NearbyPrint...</p></div><script>fetch('/auth/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({search:window.location.search,hash:window.location.hash})}).then(()=>{document.getElementById('msg').innerHTML='<h2 style=\"margin:0 0 8px;color:#34d399;\">Login Successful!</h2><p style=\"margin:0;color:#94a3b8;font-size:14px;\">You can close this browser tab and return to NearbyPrint.</p>';});</script></body></html>".to_string(),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/auth/complete",
+            axum::routing::post(move |axum::Json(payload): axum::Json<serde_json::Value>| {
+                let app_c = app_post.clone();
+                let tx_c = tx_post.clone();
+                async move {
+                    let _ = app_c.emit("oauth-callback", payload);
+                    if let Some(w) = app_c.get_webview_window("main") {
+                        let _ = w.set_focus();
+                    }
+                    if let Some(tx) = tx_c.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    axum::http::StatusCode::OK
+                }
+            }),
+        );
+
+    tokio::spawn(async move {
+        let server = axum::serve(listener, router).with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = &mut shutdown_rx => {},
+                _ = tokio::time::sleep(Duration::from_secs(300)) => {},
+            }
+        });
+        let _ = server.await;
+    });
+
+    Ok(callback_url)
+}
+
 // ---------------------------------------------------------------------------
 // IPP helpers
 // ---------------------------------------------------------------------------
@@ -5475,7 +5557,8 @@ fn main() {
             get_discovered_hosts,
             refresh_discovery,
             get_local_proxy_status,
-            generate_client_script
+            generate_client_script,
+            start_google_oauth
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
