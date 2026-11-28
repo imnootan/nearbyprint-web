@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase, ShopRecord, isShopLive } from './supabaseClient'
-import { Point2D, detectCardCorners, warpPerspectiveTransform, lazyLoadOpenCV } from './lib/cardDetector'
+import { Point2D, detectCardCorners, warpPerspectiveTransform } from './lib/cardDetector'
 
 // -------------------------------------------------------------
 // Bilingual Localization (Professional English & Pure Hindi)
@@ -39,7 +39,7 @@ const I18N = {
     a4PreviewSub: 'Standard CR80 Layout',
     a4LayoutDesc: 'Both Front & Back cards are automatically aligned in the upper half of A4 page.',
     uploadDocTitle: 'Upload Document or Photo',
-    uploadDocSub: 'PDF, JPG, PNG (Max 50MB)',
+    uploadDocSub: 'PDF, JPG, PNG (Max 5MB)',
     filterLabel: 'Document Enhancement Filter',
     filterSub: 'Adobe Scan Filter',
     filterBwTitle: 'Crisp B&W',
@@ -109,7 +109,7 @@ const I18N = {
     a4PreviewSub: 'मानक CR80 लेआउट',
     a4LayoutDesc: 'सामने और पीछे के दोनों भाग A4 शीट के ऊपरी हिस्से में स्वचालित रूप से व्यवस्थित हैं।',
     uploadDocTitle: 'दस्तावेज़ या फ़ोटो अपलोड करें',
-    uploadDocSub: 'PDF, JPG, PNG (अधिकतम 50MB)',
+    uploadDocSub: 'PDF, JPG, PNG (अधिकतम 5MB)',
     filterLabel: 'दस्तावेज़ सुधार फ़िल्टर',
     filterSub: 'अडोब स्कैन फ़िल्टर',
     filterBwTitle: 'स्पष्ट B&W',
@@ -168,7 +168,7 @@ function applyAdobeScanFilter(canvas: HTMLCanvasElement, filterType: 'bw' | 'col
 
   // Fast Summed Area Table (Integral Image) for O(1) local mean
   const rowW = w + 1
-  const integral = new Float64Array(rowW * (h + 1))
+  const integral = new Int32Array(rowW * (h + 1))
   for (let y = 0; y < h; y++) {
     let rowSum = 0
     const yRow = (y + 1) * rowW
@@ -401,17 +401,21 @@ export default function CustomerUploadPortal() {
     resImg.src = canvas.toDataURL('image/jpeg', 0.95)
   }, [])
 
-  // Re-process when filter changes
+  // Re-process when filter changes (yield briefly so UI/modal paints first)
   useEffect(() => {
-    if (frontOriginal) {
+    if (!frontOriginal) return
+    const timer = setTimeout(() => {
       processCard(frontOriginal, frontRotation, docFilter, setFrontProcessed)
-    }
+    }, 60)
+    return () => clearTimeout(timer)
   }, [frontOriginal, frontRotation, docFilter, processCard])
 
   useEffect(() => {
-    if (backOriginal) {
+    if (!backOriginal) return
+    const timer = setTimeout(() => {
       processCard(backOriginal, backRotation, docFilter, setBackProcessed)
-    }
+    }, 60)
+    return () => clearTimeout(timer)
   }, [backOriginal, backRotation, docFilter, processCard])
 
   // Helper for round rectangles on canvas
@@ -466,24 +470,72 @@ export default function CustomerUploadPortal() {
     ctx.restore()
   }, [])
 
-  // Update A4 Sheet Canvas
+  const getPaperSpec = (size: 'A4' | 'Legal' | '4x6', isLandscape: boolean) => {
+    const specs = {
+      A4:    { previewW: 595, previewH: 842,  printW: 2480, printH: 3508, mmW: 210.0, mmH: 297.0, label: 'A4' },
+      Legal: { previewW: 612, previewH: 1008, printW: 2550, printH: 4200, mmW: 215.9, mmH: 355.6, label: 'Legal (8.5×14")' },
+      '4x6': { previewW: 288, previewH: 432,  printW: 1200, printH: 1800, mmW: 101.6, mmH: 152.4, label: '4×6 Photo' },
+    }
+    const base = specs[size] || specs.A4
+    return {
+      previewW: isLandscape ? base.previewH : base.previewW,
+      previewH: isLandscape ? base.previewW : base.previewH,
+      printW: isLandscape ? base.printH : base.printW,
+      printH: isLandscape ? base.printW : base.printH,
+      mmW: isLandscape ? base.mmH : base.mmW,
+      mmH: isLandscape ? base.mmW : base.mmH,
+      label: base.label,
+    }
+  }
+
+  const computeCardLayoutMetrics = (
+    w: number,
+    h: number,
+    mmW: number,
+    layout: 'both' | 'front_only' | 'back_only',
+    place: 'top' | 'center'
+  ) => {
+    // Standard CR80 Size: 85.60 mm x 53.98 mm (~1.586 ratio)
+    let cardW = Math.round(w * (85.60 / mmW))
+    let cardH = Math.round(cardW / 1.586)
+    let cardGap = Math.round(h * 0.03)
+    const margin = Math.max(10, Math.round(h * 0.04))
+
+    // Keep cards inside page bounds on compact sheets (e.g. 4x6 landscape)
+    const maxWidth = w - margin * 2
+    if (cardW > maxWidth) {
+      cardW = maxWidth
+      cardH = Math.round(cardW / 1.586)
+    }
+    const neededH = layout === 'both' ? (cardH * 2 + cardGap) : cardH
+    const availH = h - margin * 2
+    if (neededH > availH) {
+      const scale = availH / neededH
+      cardW = Math.round(cardW * scale)
+      cardH = Math.round(cardH * scale)
+      cardGap = Math.round(cardGap * scale)
+    }
+
+    const totalH = layout === 'both' ? (cardH * 2 + cardGap) : cardH
+    const startY = place === 'center'
+      ? Math.max(margin, Math.round((h - totalH) / 2))
+      : Math.min(Math.round(h * 0.045), Math.max(margin, h - totalH - margin))
+    const cardX = Math.round((w - cardW) / 2)
+
+    return { cardW, cardH, cardGap, cardX, startY }
+  }
+
+  // Update Sheet Canvas (A4 / Legal / 4x6)
   const updateA4Canvas = useCallback(() => {
     const canvas = a4CanvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     const isLandscape = orientation === 'landscape'
+    const spec = getPaperSpec(paperSize, isLandscape)
 
-    let baseW = 595, baseH = 842
-    if (paperSize === 'Legal') {
-      baseW = 595
-      baseH = 1008
-    } else if (paperSize === '4x6') {
-      baseW = 400
-      baseH = 600
-    }
-    canvas.width = isLandscape ? baseH : baseW
-    canvas.height = isLandscape ? baseW : baseH
+    canvas.width = spec.previewW
+    canvas.height = spec.previewH
 
     const w = canvas.width
     const h = canvas.height
@@ -491,26 +543,16 @@ export default function CustomerUploadPortal() {
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, w, h)
 
-    // Standard CR80 Size: 85.60 mm x 53.98 mm (~1.586 ratio)
-    const refW = isLandscape ? baseH : baseW
-    const cardW = Math.round(refW * (85.60 / 210.0))
-    const cardH = Math.round(cardW / 1.586)
-    const cardGap = Math.round(h * 0.03)
+    const { cardW, cardH, cardGap, cardX, startY } = computeCardLayoutMetrics(
+      w, h, spec.mmW, cardLayout, placement
+    )
 
     if (cardLayout === 'both') {
-      const totalCardsH = (cardH * 2) + cardGap
-      const startY = placement === 'center' ? Math.max(10, Math.round((h - totalCardsH) / 2)) : Math.round(h * 0.045)
-      const cardX = Math.round((w - cardW) / 2)
-
       drawCardSlot(ctx, frontProcessed, cardX, startY, cardW, cardH, t.frontCardPlaceholder)
       drawCardSlot(ctx, backProcessed, cardX, startY + cardH + cardGap, cardW, cardH, t.backCardPlaceholder)
     } else if (cardLayout === 'front_only') {
-      const startY = placement === 'center' ? Math.max(10, Math.round((h - cardH) / 2)) : Math.round(h * 0.045)
-      const cardX = Math.round((w - cardW) / 2)
       drawCardSlot(ctx, frontProcessed, cardX, startY, cardW, cardH, t.frontCardPlaceholder)
     } else if (cardLayout === 'back_only') {
-      const startY = placement === 'center' ? Math.max(10, Math.round((h - cardH) / 2)) : Math.round(h * 0.045)
-      const cardX = Math.round((w - cardW) / 2)
       drawCardSlot(ctx, backProcessed, cardX, startY, cardW, cardH, t.backCardPlaceholder)
     }
 
@@ -570,8 +612,9 @@ export default function CustomerUploadPortal() {
     if (!src) return
     setCropImgSource(src)
     setCropModalOpen(true)
-    lazyLoadOpenCV().catch(() => {})
-    runAutoDetect(src, target)
+    setTimeout(() => {
+      runAutoDetect(src!, target)
+    }, 20)
   }
 
   // Draw Crop Canvas
@@ -900,6 +943,8 @@ export default function CustomerUploadPortal() {
 
     if (cropTarget === 'front' || cropTarget === 'back') {
       // Standard ISO/IEC CR80 aspect ratio (85.60mm / 53.98mm = 1.58577)
+      // Cap at 1100px wide (>300 DPI on A4/4x6) so warp & filter never lag
+      targetW = Math.min(1100, Math.max(400, targetW))
       targetH = Math.round(targetW / 1.58577)
     }
 
@@ -912,10 +957,8 @@ export default function CustomerUploadPortal() {
     croppedImg.onload = () => {
       if (cropTarget === 'front') {
         setFrontOriginal(croppedImg)
-        processCard(croppedImg, frontRotation, docFilter, setFrontProcessed)
       } else if (cropTarget === 'back') {
         setBackOriginal(croppedImg)
-        processCard(croppedImg, backRotation, docFilter, setBackProcessed)
       } else if (cropTarget === 'doc') {
         setDocImageObj(croppedImg)
         setDocPreviewUrl(croppedImg.src)
@@ -934,45 +977,75 @@ export default function CustomerUploadPortal() {
     croppedImg.src = warpedCanvas.toDataURL('image/jpeg', 0.95)
   }
 
+  const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+  const validateFileSize = (file: File): boolean => {
+    if (file.size > MAX_UPLOAD_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(2)
+      alert(
+        lang === 'hi'
+          ? `फ़ाइल का साइज़ (${sizeMb} MB) 5 MB से अधिक है! कृपया 5 MB से कम साइज़ की फ़ाइल अपलोड करें।`
+          : `File is too large (${sizeMb} MB)! Please upload a file smaller than 5 MB.`
+      )
+      return false
+    }
+    return true
+  }
+
   // Card file loader
   const handleCardFile = (e: React.ChangeEvent<HTMLInputElement>, side: 'front' | 'back') => {
     const file = e.target.files && e.target.files[0]
     if (!file) return
-    lazyLoadOpenCV().catch(() => {})
-    const reader = new FileReader()
-    reader.onload = ev => {
-      const img = new Image()
-      img.onload = () => {
-        const maxD = 1800
-        let finalCanvasOrImg: HTMLCanvasElement | HTMLImageElement = img
-        if (img.width > maxD || img.height > maxD) {
-          const s = maxD / Math.max(img.width, img.height)
-          const dc = document.createElement('canvas')
-          dc.width = Math.round(img.width * s)
-          dc.height = Math.round(img.height * s)
-          dc.getContext('2d')?.drawImage(img, 0, 0, dc.width, dc.height)
-          finalCanvasOrImg = dc
-        }
-
-        if (side === 'front') {
-          setFrontOriginal(finalCanvasOrImg)
-          setFrontRotation(0)
-          processCard(finalCanvasOrImg, 0, docFilter, setFrontProcessed)
-        } else {
-          setBackOriginal(finalCanvasOrImg)
-          setBackRotation(0)
-          processCard(finalCanvasOrImg, 0, docFilter, setBackProcessed)
-        }
-
-        // Auto launch crop modal
-        setCropTarget(side)
-        setCropImgSource(finalCanvasOrImg)
-        setCropModalOpen(true)
-        runAutoDetect(finalCanvasOrImg, side)
-      }
-      img.src = ev.target?.result as string
+    if (!validateFileSize(file)) {
+      e.target.value = ''
+      return
     }
-    reader.readAsDataURL(file)
+    const objectUrl = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl)
+      const maxD = 1400
+      let finalCanvasOrImg: HTMLCanvasElement | HTMLImageElement = img
+      if (img.width > maxD || img.height > maxD) {
+        const s = maxD / Math.max(img.width, img.height)
+        const dc = document.createElement('canvas')
+        dc.width = Math.round(img.width * s)
+        dc.height = Math.round(img.height * s)
+        dc.getContext('2d')?.drawImage(img, 0, 0, dc.width, dc.height)
+        finalCanvasOrImg = dc
+      }
+
+      if (side === 'front') {
+        setFrontOriginal(finalCanvasOrImg)
+        setFrontRotation(0)
+      } else {
+        setBackOriginal(finalCanvasOrImg)
+        setBackRotation(0)
+      }
+
+      // Auto launch crop modal with instant default quad; refine corners async
+      const iw = finalCanvasOrImg.width
+      const ih = finalCanvasOrImg.height
+      const mX = Math.round(iw * 0.08)
+      const cW = iw - 2 * mX
+      const cH = Math.min(Math.round(ih * 0.84), Math.round(cW / 1.58577))
+      const sY = Math.max(0, Math.round((ih - cH) / 2))
+      setCropCorners([
+        { x: mX, y: sY },
+        { x: mX + cW, y: sY },
+        { x: mX + cW, y: Math.min(ih, sY + cH) },
+        { x: mX, y: Math.min(ih, sY + cH) },
+      ])
+      setCropTarget(side)
+      setCropImgSource(finalCanvasOrImg)
+      setCropModalOpen(true)
+      setTimeout(() => {
+        runAutoDetect(finalCanvasOrImg, side)
+      }, 40)
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+    }
+    img.src = objectUrl
     e.target.value = ''
   }
 
@@ -980,20 +1053,40 @@ export default function CustomerUploadPortal() {
   const handleDocFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files && e.target.files[0]
     if (!file) return
+    if (!validateFileSize(file)) {
+      e.target.value = ''
+      return
+    }
     setSelectedDocFile(file)
 
     if (file.type.startsWith('image/')) {
-      lazyLoadOpenCV().catch(() => {})
-      const reader = new FileReader()
-      reader.onload = ev => {
-        const img = new Image()
-        img.onload = () => {
+      const objectUrl = URL.createObjectURL(file)
+      const img = new Image()
+      img.onload = () => {
+        const maxD = 1800
+        if (img.width > maxD || img.height > maxD) {
+          const s = maxD / Math.max(img.width, img.height)
+          const dc = document.createElement('canvas')
+          dc.width = Math.round(img.width * s)
+          dc.height = Math.round(img.height * s)
+          dc.getContext('2d')?.drawImage(img, 0, 0, dc.width, dc.height)
+          const scaledDataUrl = dc.toDataURL('image/jpeg', 0.9)
+          URL.revokeObjectURL(objectUrl)
+          const scaledImg = new Image()
+          scaledImg.onload = () => {
+            setDocImageObj(scaledImg)
+            setDocPreviewUrl(scaledDataUrl)
+          }
+          scaledImg.src = scaledDataUrl
+        } else {
           setDocImageObj(img)
-          setDocPreviewUrl(img.src)
+          setDocPreviewUrl(objectUrl)
         }
-        img.src = ev.target?.result as string
       }
-      reader.readAsDataURL(file)
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl)
+      }
+      img.src = objectUrl
     } else {
       setDocImageObj(null)
       setDocPreviewUrl('')
@@ -1002,23 +1095,15 @@ export default function CustomerUploadPortal() {
   }
 
   // -------------------------------------------------------------
-  // Generate 300 DPI High-Resolution A4 Sheet Blob for Printing
+  // Generate 300 DPI High-Resolution Sheet Blob for Printing
   // -------------------------------------------------------------
   const generateHighResA4Blob = async (): Promise<Blob> => {
     const printCanvas = document.createElement('canvas')
     const isLandscape = orientation === 'landscape'
+    const spec = getPaperSpec(paperSize, isLandscape)
 
-    let printW = 2480, printH = 3508
-    if (paperSize === 'Legal') {
-      printW = 2480
-      printH = 4200
-    } else if (paperSize === '4x6') {
-      printW = 1200
-      printH = 1800
-    }
-
-    printCanvas.width = isLandscape ? printH : printW
-    printCanvas.height = isLandscape ? printW : printH
+    printCanvas.width = spec.printW
+    printCanvas.height = spec.printH
     const ctx = printCanvas.getContext('2d')!
     const w = printCanvas.width
     const h = printCanvas.height
@@ -1026,25 +1111,16 @@ export default function CustomerUploadPortal() {
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, w, h)
 
-    const refW = isLandscape ? printH : printW
-    const cardW = Math.round(refW * (85.60 / 210.0))
-    const cardH = Math.round(cardW / 1.586)
-    const cardGap = Math.round(h * 0.03)
+    const { cardW, cardH, cardGap, cardX, startY } = computeCardLayoutMetrics(
+      w, h, spec.mmW, cardLayout, placement
+    )
 
     if (cardLayout === 'both') {
-      const totalCardsH = (cardH * 2) + cardGap
-      const startY = placement === 'center' ? Math.max(20, Math.round((h - totalCardsH) / 2)) : Math.round(h * 0.045)
-      const cardX = Math.round((w - cardW) / 2)
-
       if (frontProcessed) ctx.drawImage(frontProcessed, cardX, startY, cardW, cardH)
       if (backProcessed) ctx.drawImage(backProcessed, cardX, startY + cardH + cardGap, cardW, cardH)
     } else if (cardLayout === 'front_only') {
-      const startY = placement === 'center' ? Math.max(20, Math.round((h - cardH) / 2)) : Math.round(h * 0.045)
-      const cardX = Math.round((w - cardW) / 2)
       if (frontProcessed) ctx.drawImage(frontProcessed, cardX, startY, cardW, cardH)
     } else if (cardLayout === 'back_only') {
-      const startY = placement === 'center' ? Math.max(20, Math.round((h - cardH) / 2)) : Math.round(h * 0.045)
-      const cardX = Math.round((w - cardW) / 2)
       if (backProcessed) ctx.drawImage(backProcessed, cardX, startY, cardW, cardH)
     }
 
@@ -1075,7 +1151,7 @@ export default function CustomerUploadPortal() {
       setIsSubmitting(true)
       setSubmitProgress(20)
       payloadBlob = await generateHighResA4Blob()
-      fileName = `${trimmedName.replace(/[^a-zA-Z0-9]/g, '_')}_IDCard_A4.jpg`
+      fileName = `${trimmedName.replace(/[^a-zA-Z0-9]/g, '_')}_IDCard_${paperSize}.jpg`
     } else {
       if (!selectedDocFile) {
         alert(t.alertSelectDoc)
@@ -1562,7 +1638,11 @@ export default function CustomerUploadPortal() {
                 {/* A4 Xerox Sheet Preview Box */}
                 <div className="bg-[#090d16] border border-[#1e293b] rounded-xl p-3 mb-4">
                   <div className="flex items-center justify-between text-xs font-semibold mb-2">
-                    <span className="text-slate-300">{t.a4PreviewTitle}</span>
+                    <span className="text-slate-300">
+                {paperSize === 'A4'
+                  ? t.a4PreviewTitle
+                  : `${paperSize === '4x6' ? '4×6 Photo' : 'Legal (8.5×14")'} ${lang === 'hi' ? 'शीट प्रीव्यू' : 'Sheet Preview'}`}
+              </span>
                     <span className="text-blue-400">{t.a4PreviewSub}</span>
                   </div>
                   <div className="max-w-[210px] mx-auto shadow-2xl rounded overflow-hidden">

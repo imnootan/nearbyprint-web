@@ -1568,6 +1568,35 @@ const SIDECAR_TIMEOUT: Duration = Duration::from_secs(120);
 /// SumatraPDF - previously both were read from the wire and then dropped, so
 /// every job printed exactly once, portrait, no matter what the user chose in
 /// the Mac/phone print dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum PaperSize {
+    #[default]
+    Auto,
+    A4,
+    Legal,
+    Photo4x6,
+}
+
+impl PaperSize {
+    fn from_str_opt(raw: Option<&str>) -> Self {
+        match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("a4") => PaperSize::A4,
+            Some("legal") => PaperSize::Legal,
+            Some("4x6") | Some("4×6") | Some("4*6") | Some("photo4x6") => PaperSize::Photo4x6,
+            _ => PaperSize::Auto,
+        }
+    }
+
+    fn as_tag(self) -> &'static str {
+        match self {
+            PaperSize::Auto => "",
+            PaperSize::A4 => "A4",
+            PaperSize::Legal => "Legal",
+            PaperSize::Photo4x6 => "4x6",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PrintOptions {
     /// Clamped to 1..=999, the range `copies-supported` advertises.
@@ -1576,6 +1605,8 @@ struct PrintOptions {
     /// 5 = reverse-landscape, 6 = reverse-portrait. Anything else falls back
     /// to portrait, per RFC 8011 4.2.14.
     orientation: i32,
+    /// Target paper size from web/cloud portals (`Auto` for IPP jobs).
+    paper_size: PaperSize,
 }
 
 /// RFC 8011 4.2.14 `orientation-requested` values this printer honours.
@@ -1593,6 +1624,7 @@ impl Default for PrintOptions {
         PrintOptions {
             copies: 1,
             orientation: ORIENTATION_PORTRAIT,
+            paper_size: PaperSize::Auto,
         }
     }
 }
@@ -1615,6 +1647,7 @@ impl PrintOptions {
         PrintOptions {
             copies,
             orientation,
+            paper_size: base.paper_size,
         }
     }
 
@@ -1654,6 +1687,11 @@ impl PrintOptions {
             // Portrait is the engine's own default; an explicit `portrait`
             // would only switch off SumatraPDF's auto-rotation of wide pages.
             _ => {}
+        }
+        match self.paper_size {
+            PaperSize::A4 => parts.push("paper=A4".into()),
+            PaperSize::Legal => parts.push("paper=legal".into()),
+            PaperSize::Auto | PaperSize::Photo4x6 => {}
         }
         parts.join(",")
     }
@@ -1744,6 +1782,7 @@ fn print_image_windows(
         ORIENTATION_LANDSCAPE | ORIENTATION_REVERSE_LANDSCAPE => "$true",
         _ => "$false",
     };
+    let paper_tag = options.paper_size.as_tag();
 
     let script = format!(
         r#"$ErrorActionPreference = 'Stop';
@@ -1755,6 +1794,21 @@ $doc = New-Object System.Drawing.Printing.PrintDocument;
 $doc.PrinterSettings.PrinterName = $printer;
 if (-not $doc.PrinterSettings.IsValid) {{ throw "Printer invalid or not found: $printer" }};
 $doc.PrinterSettings.Copies = {copies};
+$targetPaper = '{paper_tag}';
+if ($targetPaper -ne '') {{
+    $matched = $null;
+    foreach ($ps in $doc.PrinterSettings.PaperSizes) {{
+        if ($targetPaper -eq 'A4' -and ($ps.Kind -eq [System.Drawing.Printing.PaperKind]::A4 -or $ps.PaperName -match '\bA4\b')) {{ $matched = $ps; break }}
+        if ($targetPaper -eq 'Legal' -and ($ps.Kind -eq [System.Drawing.Printing.PaperKind]::Legal -or $ps.PaperName -match '\bLegal\b')) {{ $matched = $ps; break }}
+        if ($targetPaper -eq '4x6' -and ($ps.PaperName -match '4\s*[xX\xD7]\s*6|10\s*[xX\xD7]\s*15|100\s*[xX\xD7]\s*150|\b4R\b' -or ($ps.Width -ge 390 -and $ps.Width -le 410 -and $ps.Height -ge 590 -and $ps.Height -le 610))) {{ $matched = $ps; break }}
+    }}
+    if ($null -eq $matched) {{
+        if ($targetPaper -eq 'A4') {{ $matched = New-Object System.Drawing.Printing.PaperSize('A4', 827, 1169) }}
+        elseif ($targetPaper -eq 'Legal') {{ $matched = New-Object System.Drawing.Printing.PaperSize('Legal', 850, 1400) }}
+        elseif ($targetPaper -eq '4x6') {{ $matched = New-Object System.Drawing.Printing.PaperSize('4x6', 400, 600) }}
+    }}
+    if ($null -ne $matched) {{ $doc.DefaultPageSettings.PaperSize = $matched }}
+}};
 $doc.DefaultPageSettings.Landscape = {landscape};
 $doc.DocumentName = '{title}';
 $img = [System.Drawing.Image]::FromFile($filePath);
@@ -2243,6 +2297,8 @@ async fn submit_cloud_job(
     content_type: Option<String>,
     copies: Option<u32>,
     color_mode: Option<String>,
+    paper_size: Option<String>,
+    orientation: Option<String>,
 ) -> Result<u32, String> {
     if data.is_empty() {
         return Err("Empty document data received".into());
@@ -2293,7 +2349,12 @@ async fn submit_cloud_job(
                 path: Some(path),
                 options: PrintOptions {
                     copies: copies_num,
-                    orientation: ORIENTATION_PORTRAIT,
+                    orientation: if orientation.as_deref().is_some_and(|o| o.eq_ignore_ascii_case("landscape")) {
+                        ORIENTATION_LANDSCAPE
+                    } else {
+                        ORIENTATION_PORTRAIT
+                    },
+                    paper_size: PaperSize::from_str_opt(paper_size.as_deref()),
                 },
                 ipp_state: JOB_PENDING,
             },
@@ -3378,6 +3439,15 @@ async fn web_print_post(
 
     let color_mode = header_str("x-nearby-color").unwrap_or_else(|| "bw".into());
     let is_card = header_str("x-nearby-is-card").map(|v| v == "true").unwrap_or(false);
+    let paper_size = PaperSize::from_str_opt(header_str("x-nearby-paper-size").as_deref());
+    let orientation = if header_str("x-nearby-orientation")
+        .as_deref()
+        .is_some_and(|o| o.eq_ignore_ascii_case("landscape"))
+    {
+        ORIENTATION_LANDSCAPE
+    } else {
+        ORIENTATION_PORTRAIT
+    };
 
     let content_type = header_str("content-type").unwrap_or_else(|| "application/pdf".into());
     let (path, filename, ext, size) = save_document_to_temp(&body, &content_type);
@@ -3392,10 +3462,16 @@ async fn web_print_post(
 
     let options = PrintOptions {
         copies,
-        orientation: ORIENTATION_PORTRAIT,
+        orientation,
+        paper_size,
     };
 
     let card_tag = if is_card { " [ID Card CR80]" } else { "" };
+    let paper_tag = if paper_size.as_tag().is_empty() {
+        String::new()
+    } else {
+        format!(", {}", paper_size.as_tag())
+    };
     let info = JobInfo {
         id: job_id,
         name: display_name,
@@ -3406,12 +3482,13 @@ async fn web_print_post(
         format: ext,
         status: "pending".to_string(),
         message: format!(
-            "Web Upload from {}{} ({} cop{}, {})",
+            "Web Upload from {}{} ({} cop{}, {}{})",
             customer,
             card_tag,
             copies,
             if copies > 1 { "ies" } else { "y" },
-            if color_mode == "color" { "Color" } else { "B&W" }
+            if color_mode == "color" { "Color" } else { "B&W" },
+            paper_tag
         ),
         printer: String::new(),
         file_path: Some(path_str),
@@ -3987,6 +4064,7 @@ async fn relay_print(
             .and_then(|v| v.parse::<i32>().ok())
             .filter(|o| (ORIENTATION_PORTRAIT..=ORIENTATION_REVERSE_PORTRAIT).contains(o))
             .unwrap_or(ORIENTATION_PORTRAIT),
+        paper_size: PaperSize::Auto,
     };
 
     if body.is_empty() {
@@ -6658,7 +6736,8 @@ trailer<</Root 1 0 R>>\n\
             job.options,
             PrintOptions {
                 copies: 3,
-                orientation: ORIENTATION_LANDSCAPE
+                orientation: ORIENTATION_LANDSCAPE,
+                paper_size: PaperSize::Auto,
             },
             "the host must print three landscape copies, not one portrait copy"
         );
@@ -7159,7 +7238,8 @@ trailer<</Root 1 0 R>>\n\
             PrintOptions::from_request(&attrs, PrintOptions::default()),
             PrintOptions {
                 copies: 3,
-                orientation: ORIENTATION_LANDSCAPE
+                orientation: ORIENTATION_LANDSCAPE,
+                paper_size: PaperSize::Auto,
             }
         );
 
@@ -7182,6 +7262,7 @@ trailer<</Root 1 0 R>>\n\
         let carried = PrintOptions {
             copies: 4,
             orientation: ORIENTATION_REVERSE_PORTRAIT,
+            paper_size: PaperSize::Auto,
         };
         assert_eq!(
             PrintOptions::from_request(&job_template(&[]), carried),
@@ -7194,7 +7275,8 @@ trailer<</Root 1 0 R>>\n\
             PrintOptions::from_request(&repeated, carried),
             PrintOptions {
                 copies: 2,
-                orientation: ORIENTATION_REVERSE_PORTRAIT
+                orientation: ORIENTATION_REVERSE_PORTRAIT,
+                paper_size: PaperSize::Auto,
             }
         );
     }
@@ -7210,7 +7292,8 @@ trailer<</Root 1 0 R>>\n\
         assert_eq!(
             PrintOptions {
                 copies: 3,
-                orientation: ORIENTATION_PORTRAIT
+                orientation: ORIENTATION_PORTRAIT,
+                ..PrintOptions::default()
             }
             .sumatra_print_settings(),
             "3x"
@@ -7218,7 +7301,8 @@ trailer<</Root 1 0 R>>\n\
         assert_eq!(
             PrintOptions {
                 copies: 1,
-                orientation: ORIENTATION_LANDSCAPE
+                orientation: ORIENTATION_LANDSCAPE,
+                ..PrintOptions::default()
             }
             .sumatra_print_settings(),
             "landscape"
@@ -7226,7 +7310,8 @@ trailer<</Root 1 0 R>>\n\
         assert_eq!(
             PrintOptions {
                 copies: 2,
-                orientation: ORIENTATION_LANDSCAPE
+                orientation: ORIENTATION_LANDSCAPE,
+                ..PrintOptions::default()
             }
             .sumatra_print_settings(),
             "2x,landscape"
@@ -7234,7 +7319,8 @@ trailer<</Root 1 0 R>>\n\
         assert_eq!(
             PrintOptions {
                 copies: 1,
-                orientation: ORIENTATION_REVERSE_LANDSCAPE
+                orientation: ORIENTATION_REVERSE_LANDSCAPE,
+                ..PrintOptions::default()
             }
             .sumatra_print_settings(),
             "landscape,rotate=180"
@@ -7242,11 +7328,31 @@ trailer<</Root 1 0 R>>\n\
         assert_eq!(
             PrintOptions {
                 copies: 1,
-                orientation: ORIENTATION_REVERSE_PORTRAIT
+                orientation: ORIENTATION_REVERSE_PORTRAIT,
+                ..PrintOptions::default()
             }
             .sumatra_print_settings(),
             "portrait,rotate=180"
         );
+        assert_eq!(
+            PrintOptions {
+                copies: 1,
+                orientation: ORIENTATION_PORTRAIT,
+                paper_size: PaperSize::Legal,
+            }
+            .sumatra_print_settings(),
+            "paper=legal"
+        );
+    }
+
+    #[test]
+    fn paper_size_parses_web_values() {
+        assert_eq!(PaperSize::from_str_opt(Some("A4")), PaperSize::A4);
+        assert_eq!(PaperSize::from_str_opt(Some("Legal")), PaperSize::Legal);
+        assert_eq!(PaperSize::from_str_opt(Some("4x6")), PaperSize::Photo4x6);
+        assert_eq!(PaperSize::from_str_opt(Some("4×6")), PaperSize::Photo4x6);
+        assert_eq!(PaperSize::from_str_opt(Some("4*6")), PaperSize::Photo4x6);
+        assert_eq!(PaperSize::from_str_opt(None), PaperSize::Auto);
     }
 
     /// `-print-settings` only appears when the job actually asks for
@@ -7269,6 +7375,7 @@ trailer<</Root 1 0 R>>\n\
             PrintOptions {
                 copies: 3,
                 orientation: ORIENTATION_LANDSCAPE,
+                ..PrintOptions::default()
             },
         );
         let pos = fancy.iter().position(|a| a == "-print-settings").expect(

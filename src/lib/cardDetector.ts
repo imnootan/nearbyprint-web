@@ -224,7 +224,7 @@ function detectWithPureCanvas(
   srcH: number,
   targetType: 'front' | 'back' | 'doc'
 ): Point2D[] | null {
-  const maxDim = 640
+  const maxDim = 360
   const scale = Math.min(1, maxDim / Math.max(srcW, srcH))
   const tw = Math.max(50, Math.round(srcW * scale))
   const th = Math.max(50, Math.round(srcH * scale))

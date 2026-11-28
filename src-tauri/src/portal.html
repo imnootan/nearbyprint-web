@@ -664,7 +664,7 @@
           <input type="file" id="fileInput" accept=".pdf,image/png,image/jpeg,image/webp">
           <div style="font-size: 1.8rem; margin-bottom: 4px;">📁</div>
           <div style="font-weight: 600; font-size: 0.95rem;" id="uiUploadDocTitle">Upload Document or Photo</div>
-          <div style="font-size: 0.78rem; color: var(--text-muted);" id="uiUploadDocSub">PDF, JPG, PNG (Max 50MB)</div>
+          <div style="font-size: 0.78rem; color: var(--text-muted);" id="uiUploadDocSub">PDF, JPG, PNG (Max 5MB)</div>
         </div>
         <div id="filePreviewBox" class="file-preview" style="display: none;">
           <div style="display: flex; align-items: center; gap: 10px; width: 100%;">
@@ -856,7 +856,7 @@
         a4PreviewSub: 'Standard CR80 Layout',
         a4LayoutDesc: 'Both Front & Back cards are automatically aligned in the upper half of A4 page.',
         uploadDocTitle: 'Upload Document or Photo',
-        uploadDocSub: 'PDF, JPG, PNG (Max 50MB)',
+        uploadDocSub: 'PDF, JPG, PNG (Max 5MB)',
         filterLabel: 'Document Enhancement Filter',
         filterSub: 'Adobe Scan Filter',
         filterBwTitle: 'Crisp B&W',
@@ -923,7 +923,7 @@
         a4PreviewSub: 'मानक CR80 लेआउट',
         a4LayoutDesc: 'सामने और पीछे के दोनों भाग A4 शीट के ऊपरी हिस्से में स्वचालित रूप से व्यवस्थित हैं।',
         uploadDocTitle: 'दस्तावेज़ या फ़ोटो अपलोड करें',
-        uploadDocSub: 'PDF, JPG, PNG (अधिकतम 50MB)',
+        uploadDocSub: 'PDF, JPG, PNG (अधिकतम 5MB)',
         filterLabel: 'दस्तावेज़ सुधार फ़िल्टर',
         filterSub: 'अडोब स्कैन फ़िल्टर',
         filterBwTitle: 'स्पष्ट B&W',
@@ -1173,7 +1173,7 @@
 
       // Fast Summed Area Table (Integral Image) for O(1) local mean
       const rowW = w + 1;
-      const integral = new Float64Array(rowW * (h + 1));
+      const integral = new Int32Array(rowW * (h + 1));
       for (let y = 0; y < h; y++) {
         let rowSum = 0;
         const yRow = (y + 1) * rowW;
@@ -1279,47 +1279,64 @@
       }
     }
 
+    const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+    function validateFileSize(file) {
+      if (file.size > MAX_UPLOAD_BYTES) {
+        const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+        alert(
+          currentLang === 'hi'
+            ? `फ़ाइल का साइज़ (${sizeMb} MB) 5 MB से अधिक है! कृपया 5 MB से कम साइज़ की फ़ाइल अपलोड करें।`
+            : `File is too large (${sizeMb} MB)! Please upload a file smaller than 5 MB.`
+        );
+        return false;
+      }
+      return true;
+    }
+
     function loadCardFile(e, side) {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const img = new Image();
-        img.onload = () => {
-          // Normalize dimension to max 1800px to ensure snappy performance on mobile
-          const maxD = 1800;
-          let finalImg = img;
-          if (img.width > maxD || img.height > maxD) {
-            const s = maxD / Math.max(img.width, img.height);
-            const dc = document.createElement('canvas');
-            dc.width = Math.round(img.width * s);
-            dc.height = Math.round(img.height * s);
-            dc.getContext('2d').drawImage(img, 0, 0, dc.width, dc.height);
-            finalImg = dc;
-          }
+      if (!validateFileSize(file)) {
+        e.target.value = '';
+        return;
+      }
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        // Normalize dimension to max 1400px to ensure snappy performance on mobile
+        const maxD = 1400;
+        let finalImg = img;
+        if (img.width > maxD || img.height > maxD) {
+          const s = maxD / Math.max(img.width, img.height);
+          const dc = document.createElement('canvas');
+          dc.width = Math.round(img.width * s);
+          dc.height = Math.round(img.height * s);
+          dc.getContext('2d').drawImage(img, 0, 0, dc.width, dc.height);
+          finalImg = dc;
+        }
 
-          if (side === 'front') {
-            frontOriginal = finalImg;
-            frontRotation = 0;
-            document.getElementById('frontPlaceholder').style.display = 'none';
-            document.getElementById('frontImg').style.display = 'block';
-            document.getElementById('frontActions').style.display = 'flex';
-            document.getElementById('frontInput').style.pointerEvents = 'none';
-          } else {
-            backOriginal = finalImg;
-            backRotation = 0;
-            document.getElementById('backPlaceholder').style.display = 'none';
-            document.getElementById('backImg').style.display = 'block';
-            document.getElementById('backActions').style.display = 'flex';
-            document.getElementById('backInput').style.pointerEvents = 'none';
-          }
-          processCardImage(side);
-          // Automatically launch precision Adobe Scan 4-corner crop modal
-          openCropModal(side);
-        };
-        img.src = event.target.result;
+        if (side === 'front') {
+          frontOriginal = finalImg;
+          frontRotation = 0;
+          document.getElementById('frontPlaceholder').style.display = 'none';
+          document.getElementById('frontImg').style.display = 'block';
+          document.getElementById('frontActions').style.display = 'flex';
+          document.getElementById('frontInput').style.pointerEvents = 'none';
+        } else {
+          backOriginal = finalImg;
+          backRotation = 0;
+          document.getElementById('backPlaceholder').style.display = 'none';
+          document.getElementById('backImg').style.display = 'block';
+          document.getElementById('backActions').style.display = 'flex';
+          document.getElementById('backInput').style.pointerEvents = 'none';
+        }
+        // Yield briefly so UI & crop modal render before heavy pixel processing
+        openCropModal(side);
+        setTimeout(() => processCardImage(side), 30);
       };
-      reader.readAsDataURL(file);
+      img.onerror = () => URL.revokeObjectURL(objectUrl);
+      img.src = objectUrl;
       e.target.value = '';
     }
 
@@ -1339,6 +1356,10 @@
     fileInput.addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
+      if (!validateFileSize(file)) {
+        e.target.value = '';
+        return;
+      }
       selectedFile = file;
       document.getElementById('fileName').innerText = file.name;
       const metaEl = document.getElementById('fileMeta');
@@ -1355,30 +1376,30 @@
       if (file.type.startsWith('image/')) {
         document.getElementById('docCropBtn').style.display = 'inline-block';
         if (pdfIcon) pdfIcon.style.display = 'none';
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          if (thumb) {
-            thumb.src = ev.target.result;
-            thumb.style.display = 'block';
+        const objectUrl = URL.createObjectURL(file);
+        if (thumb) {
+          thumb.src = objectUrl;
+          thumb.style.display = 'block';
+        }
+        const img = new Image();
+        img.onload = () => {
+          const maxD = 1800;
+          let finalImg = img;
+          if (img.width > maxD || img.height > maxD) {
+            const s = maxD / Math.max(img.width, img.height);
+            const dc = document.createElement('canvas');
+            dc.width = Math.round(img.width * s);
+            dc.height = Math.round(img.height * s);
+            dc.getContext('2d').drawImage(img, 0, 0, dc.width, dc.height);
+            finalImg = dc;
+            if (thumb) thumb.src = dc.toDataURL('image/jpeg', 0.8);
+            URL.revokeObjectURL(objectUrl);
           }
-          const img = new Image();
-          img.onload = () => {
-            const maxD = 1800;
-            let finalImg = img;
-            if (img.width > maxD || img.height > maxD) {
-              const s = maxD / Math.max(img.width, img.height);
-              const dc = document.createElement('canvas');
-              dc.width = Math.round(img.width * s);
-              dc.height = Math.round(img.height * s);
-              dc.getContext('2d').drawImage(img, 0, 0, dc.width, dc.height);
-              finalImg = dc;
-            }
-            docImageObj = finalImg;
-            processDocImage();
-          };
-          img.src = ev.target.result;
+          docImageObj = finalImg;
+          setTimeout(() => processDocImage(), 20);
         };
-        reader.readAsDataURL(file);
+        img.onerror = () => URL.revokeObjectURL(objectUrl);
+        img.src = objectUrl;
       } else {
         document.getElementById('docCropBtn').style.display = 'none';
         if (thumb) {
@@ -1422,23 +1443,73 @@
     }
 
     // -------------------------------------------------------------
-    // A4 Xerox Sheet Auto-Layout (Customizable Layout & Placement)
+    // Sheet Auto-Layout (A4, Legal, 4x6 - Customizable Layout & Placement)
     // -------------------------------------------------------------
+    function getPaperSpec(size, isLandscape) {
+      const specs = {
+        A4:    { previewW: 595, previewH: 842,  printW: 2480, printH: 3508, mmW: 210.0, mmH: 297.0, label: 'A4' },
+        Legal: { previewW: 612, previewH: 1008, printW: 2550, printH: 4200, mmW: 215.9, mmH: 355.6, label: 'Legal (8.5×14")' },
+        '4x6': { previewW: 288, previewH: 432,  printW: 1200, printH: 1800, mmW: 101.6, mmH: 152.4, label: '4×6 Photo' },
+      };
+      const base = specs[size] || specs.A4;
+      return {
+        previewW: isLandscape ? base.previewH : base.previewW,
+        previewH: isLandscape ? base.previewW : base.previewH,
+        printW: isLandscape ? base.printH : base.printW,
+        printH: isLandscape ? base.printW : base.printH,
+        mmW: isLandscape ? base.mmH : base.mmW,
+        mmH: isLandscape ? base.mmW : base.mmH,
+        label: base.label,
+      };
+    }
+
+    function computeCardLayoutMetrics(w, h, mmW, layout, placement) {
+      // Standard CR80 Size: 85.60 mm x 53.98 mm (~1.586 ratio)
+      let cardW = Math.round(w * (85.60 / mmW));
+      let cardH = Math.round(cardW / 1.586);
+      let cardGap = Math.round(h * 0.03);
+      const margin = Math.max(10, Math.round(h * 0.04));
+
+      // Keep cards inside page bounds on compact sheets (e.g. 4x6 landscape)
+      const maxWidth = w - margin * 2;
+      if (cardW > maxWidth) {
+        cardW = maxWidth;
+        cardH = Math.round(cardW / 1.586);
+      }
+      const neededH = layout === 'both' ? (cardH * 2 + cardGap) : cardH;
+      const availH = h - margin * 2;
+      if (neededH > availH) {
+        const scale = availH / neededH;
+        cardW = Math.round(cardW * scale);
+        cardH = Math.round(cardH * scale);
+        cardGap = Math.round(cardGap * scale);
+      }
+
+      const totalH = layout === 'both' ? (cardH * 2 + cardGap) : cardH;
+      const startY = placement === 'center'
+        ? Math.max(margin, Math.round((h - totalH) / 2))
+        : Math.min(Math.round(h * 0.045), Math.max(margin, h - totalH - margin));
+      const cardX = Math.round((w - cardW) / 2);
+
+      return { cardW, cardH, cardGap, cardX, startY };
+    }
+
     function updateA4Canvas() {
       const canvas = document.getElementById('a4Canvas');
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       const isLandscape = orientation === 'landscape';
+      const spec = getPaperSpec(paperSize, isLandscape);
 
-      // Canvas dimensions based on paper size & orientation
-      let baseW = 595, baseH = 842;
-      if (paperSize === 'Legal') {
-        baseW = 595; baseH = 1008;
-      } else if (paperSize === '4x6') {
-        baseW = 400; baseH = 600;
+      const titleEl = document.getElementById('uiA4PreviewTitle');
+      if (titleEl) {
+        titleEl.innerText = currentLang === 'hi'
+          ? `${spec.label} शीट प्रीव्यू`
+          : `${spec.label} Sheet Preview`;
       }
-      canvas.width = isLandscape ? baseH : baseW;
-      canvas.height = isLandscape ? baseW : baseH;
+
+      canvas.width = spec.previewW;
+      canvas.height = spec.previewH;
 
       const w = canvas.width;
       const h = canvas.height;
@@ -1447,26 +1518,16 @@
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, w, h);
 
-      // Standard CR80 Size: 85.60 mm x 53.98 mm (~1.586 ratio)
-      const refW = isLandscape ? baseH : baseW;
-      const cardW = Math.round(refW * (85.60 / 210.0));
-      const cardH = Math.round(cardW / 1.586);
-      const cardGap = Math.round(h * 0.03);
+      const { cardW, cardH, cardGap, cardX, startY } = computeCardLayoutMetrics(
+        w, h, spec.mmW, cardLayout, cardPlacement
+      );
 
       if (cardLayout === 'both') {
-        const totalCardsH = (cardH * 2) + cardGap;
-        const startY = cardPlacement === 'center' ? Math.max(10, Math.round((h - totalCardsH) / 2)) : Math.round(h * 0.045);
-        const cardX = Math.round((w - cardW) / 2);
-
         drawCardSlot(ctx, frontProcessed, cardX, startY, cardW, cardH, t.frontCardPlaceholder);
         drawCardSlot(ctx, backProcessed, cardX, startY + cardH + cardGap, cardW, cardH, t.backCardPlaceholder);
       } else if (cardLayout === 'front_only') {
-        const startY = cardPlacement === 'center' ? Math.max(10, Math.round((h - cardH) / 2)) : Math.round(h * 0.045);
-        const cardX = Math.round((w - cardW) / 2);
         drawCardSlot(ctx, frontProcessed, cardX, startY, cardW, cardH, t.frontCardPlaceholder);
       } else if (cardLayout === 'back_only') {
-        const startY = cardPlacement === 'center' ? Math.max(10, Math.round((h - cardH) / 2)) : Math.round(h * 0.045);
-        const cardX = Math.round((w - cardW) / 2);
         drawCardSlot(ctx, backProcessed, cardX, startY, cardW, cardH, t.backCardPlaceholder);
       }
 
@@ -1585,8 +1646,8 @@
       const srcW = cropCanvas.width;
       const srcH = cropCanvas.height;
 
-      // Analysis thumbnail (~420px max dimension for instant 20ms processing)
-      const maxDim = 420;
+      // Analysis thumbnail (~360px max dimension for instant processing)
+      const maxDim = 360;
       const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
       const tw = Math.max(50, Math.round(srcW * scale));
       const th = Math.max(50, Math.round(srcH * scale));
@@ -2367,7 +2428,7 @@
           return;
         }
         isCard = true;
-        filename = `${name.replace(/[^a-zA-Z0-9]/g, '_')}_IDCard_A4.jpg`;
+        filename = `${name.replace(/[^a-zA-Z0-9]/g, '_')}_IDCard_${paperSize}.jpg`;
         payloadBlob = await generateHighResA4Blob();
       } else {
         if (!selectedFile) {
@@ -2422,16 +2483,10 @@
     async function generateHighResA4Blob() {
       const printCanvas = document.createElement('canvas');
       const isLandscape = orientation === 'landscape';
+      const spec = getPaperSpec(paperSize, isLandscape);
 
-      let printW = 2480, printH = 3508;
-      if (paperSize === 'Legal') {
-        printW = 2480; printH = 4200;
-      } else if (paperSize === '4x6') {
-        printW = 1200; printH = 1800;
-      }
-
-      printCanvas.width = isLandscape ? printH : printW;
-      printCanvas.height = isLandscape ? printW : printH;
+      printCanvas.width = spec.printW;
+      printCanvas.height = spec.printH;
       const ctx = printCanvas.getContext('2d');
       const w = printCanvas.width;
       const h = printCanvas.height;
@@ -2439,32 +2494,20 @@
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, w, h);
 
-      const refW = isLandscape ? printH : printW;
-      const cardW = Math.round(refW * (85.60 / 210.0));
-      const cardH = Math.round(cardW / 1.586);
-      const cardGap = Math.round(h * 0.03);
+      const { cardW, cardH, cardGap, cardX, startY } = computeCardLayoutMetrics(
+        w, h, spec.mmW, cardLayout, cardPlacement
+      );
 
       if (cardLayout === 'both') {
-        const totalCardsH = (cardH * 2) + cardGap;
-        const startY = cardPlacement === 'center' ? Math.max(20, Math.round((h - totalCardsH) / 2)) : Math.round(h * 0.045);
-        const cardX = Math.round((w - cardW) / 2);
-
         if (frontProcessed) ctx.drawImage(frontProcessed, cardX, startY, cardW, cardH);
         if (backProcessed) ctx.drawImage(backProcessed, cardX, startY + cardH + cardGap, cardW, cardH);
       } else if (cardLayout === 'front_only') {
-        const startY = cardPlacement === 'center' ? Math.max(20, Math.round((h - cardH) / 2)) : Math.round(h * 0.045);
-        const cardX = Math.round((w - cardW) / 2);
         if (frontProcessed) ctx.drawImage(frontProcessed, cardX, startY, cardW, cardH);
       } else if (cardLayout === 'back_only') {
-        const startY = cardPlacement === 'center' ? Math.max(20, Math.round((h - cardH) / 2)) : Math.round(h * 0.045);
-        const cardX = Math.round((w - cardW) / 2);
         if (backProcessed) ctx.drawImage(backProcessed, cardX, startY, cardW, cardH);
       }
 
       return new Promise((resolve) => {
-        printCanvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.96);
-      });
-    }
         printCanvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.96);
       });
     }
