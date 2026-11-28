@@ -260,6 +260,10 @@ export default function App() {
   const [printStandeeType, setPrintStandeeType] = useState<'cloud' | 'wifi'>('cloud')
   const [showHelpModal, setShowHelpModal] = useState(false)
   const [isRejectingAll, setIsRejectingAll] = useState(false)
+  const APP_VERSION = '0.1.0'
+  const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'up-to-date' | 'available' | 'error'>('idle')
+  const [latestRelease, setLatestRelease] = useState<{ tag: string; url: string; name?: string } | null>(null)
+  const [updateError, setUpdateError] = useState('')
 
   // Shop Owner Auth & Permanent Shop ID Lock
   const [authLoading, setAuthLoading] = useState(true)
@@ -1089,13 +1093,20 @@ export default function App() {
       const isPng = job.name.toLowerCase().endsWith('.png') || (job.file_url && job.file_url.toLowerCase().includes('.png'))
       const contentType = isPdf ? 'application/pdf' : (isPng ? 'image/png' : 'image/jpeg')
 
+      const metaStr = job.customer || job.user || ''
+      const copiesMatch = metaStr.match(/(\d+)\s+Cop(?:y|ies)/i)
+      const paperMatch = metaStr.match(/\b(A4|Legal|4x6)\b/i)
+      const orientMatch = metaStr.match(/\((portrait|landscape)\)/i)
+
       const localJobId = await invoke<number>('submit_cloud_job', {
         customer: job.customer || job.user,
         filename: job.name,
         data: bytes,
         contentType,
-        copies: 1,
+        copies: copiesMatch ? Number(copiesMatch[1]) : 1,
         colorMode: job.color_mode || 'bw',
+        paperSize: paperMatch ? paperMatch[1] : undefined,
+        orientation: orientMatch ? orientMatch[1].toLowerCase() : undefined,
       })
 
       // 3. Print the document
@@ -1145,6 +1156,48 @@ export default function App() {
       setJobs(prev => prev.map(j => (j.id === job.id ? { ...j, status: 'canceled', message: 'Rejected' } : j)))
     } else {
       invoke('cancel_job', { jobId: Number(job.id) }).catch(e => console.error('Cancel failed', e))
+    }
+  }
+
+  const handleCheckForUpdates = async () => {
+    setUpdateStatus('checking')
+    setUpdateError('')
+    try {
+      const res = await fetch('https://api.github.com/repos/imnootan/nearbyprint-web/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      })
+      if (res.status === 404) {
+        // No formal GitHub release published yet — check tags as fallback
+        const tagRes = await fetch('https://api.github.com/repos/imnootan/nearbyprint-web/tags')
+        if (!tagRes.ok) throw new Error('Could not check releases')
+        const tags = (await tagRes.json()) as Array<{ name: string }>
+        if (!tags || tags.length === 0) {
+          setLatestRelease({ tag: `v${APP_VERSION}`, url: 'https://github.com/imnootan/nearbyprint-web/releases' })
+          setUpdateStatus('up-to-date')
+          return
+        }
+        const latestTag = tags[0].name
+        const cleanLatest = latestTag.replace(/^v/i, '')
+        setLatestRelease({ tag: latestTag, url: 'https://github.com/imnootan/nearbyprint-web/releases' })
+        setUpdateStatus(cleanLatest !== APP_VERSION ? 'available' : 'up-to-date')
+        return
+      }
+      if (!res.ok) throw new Error(`GitHub API error (${res.status})`)
+      const data = await res.json()
+      const tag = String(data.tag_name || `v${APP_VERSION}`)
+      const cleanLatest = tag.replace(/^v/i, '')
+      const url = String(data.html_url || 'https://github.com/imnootan/nearbyprint-web/releases/latest')
+      setLatestRelease({ tag, url, name: data.name })
+
+      const parseVer = (v: string) => v.split('.').map(n => parseInt(n, 10) || 0)
+      const [lMaj, lMin, lPat] = parseVer(cleanLatest)
+      const [cMaj, cMin, cPat] = parseVer(APP_VERSION)
+      const isNewer = lMaj > cMaj || (lMaj === cMaj && lMin > cMin) || (lMaj === cMaj && lMin === cMin && lPat > cPat)
+
+      setUpdateStatus(isNewer ? 'available' : 'up-to-date')
+    } catch (err: unknown) {
+      setUpdateStatus('error')
+      setUpdateError(err instanceof Error ? err.message : 'Failed to check updates')
     }
   }
 
@@ -2570,6 +2623,56 @@ export default function App() {
                     <span className="text-[11px] text-pink-500 font-mono truncate block">@withnootan</span>
                   </div>
                 </a>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-muted/40 border border-border flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <span className="font-bold text-foreground block">App Updates</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      Current Version: <span className="font-mono font-semibold text-foreground">v{APP_VERSION}</span>
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleCheckForUpdates}
+                    disabled={updateStatus === 'checking'}
+                    className="h-8 text-xs gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${updateStatus === 'checking' ? 'animate-spin' : ''}`} />
+                    {updateStatus === 'checking' ? 'Checking…' : 'Check for Updates'}
+                  </Button>
+                </div>
+
+                {updateStatus === 'up-to-date' && (
+                  <div className="text-[11px] text-emerald-500 font-semibold flex items-center gap-1.5 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1.5 rounded-lg">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>You are on the latest version ({latestRelease?.tag || `v${APP_VERSION}`}).</span>
+                  </div>
+                )}
+
+                {updateStatus === 'available' && latestRelease && (
+                  <div className="flex items-center justify-between gap-2 bg-indigo-500/10 border border-indigo-500/30 px-3 py-2 rounded-lg">
+                    <div className="text-[11px] text-indigo-400 font-semibold">
+                      New Release Available: <span className="font-mono font-bold">{latestRelease.tag}</span>
+                      {latestRelease.name ? ` · ${latestRelease.name}` : ''}
+                    </div>
+                    <Button
+                      size="sm"
+                      onClick={() => window.open(latestRelease.url, '_blank')}
+                      className="h-7 text-[11px] bg-indigo-600 hover:bg-indigo-700 text-white gap-1 shrink-0"
+                    >
+                      <ExternalLink className="w-3 h-3" /> Download
+                    </Button>
+                  </div>
+                )}
+
+                {updateStatus === 'error' && (
+                  <div className="text-[11px] text-red-500 font-medium">
+                    Update check failed: {updateError}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col gap-2">
