@@ -1,9 +1,25 @@
-import React from 'react'
+import React, { Suspense, lazy } from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import CustomerUploadPortal from './CustomerUploadPortal'
 import AdminPanel from './AdminPanel'
 import './index.css'
+
+// Lazy-load marketing, tools, and content pages so /upload stays ultra-fast
+const HomePage = lazy(() => import('./pages/HomePage'))
+const ToolsPage = lazy(() => import('./pages/ToolsPage'))
+const DownloadPage = lazy(() => import('./pages/DownloadPage'))
+const GuidesPage = lazy(() => import('./pages/GuidesPage'))
+const HelpPage = lazy(() => import('./pages/HelpPage'))
+const LegalPage = lazy(() => import('./pages/LegalPage'))
+
+function PageFallback() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-white text-slate-500 text-xs font-medium">
+      Loading NearbyPrint…
+    </div>
+  )
+}
 
 function RootRouter() {
   const [currentPath, setCurrentPath] = React.useState(() => {
@@ -22,43 +38,64 @@ function RootRouter() {
     }
   }, [])
 
+  const pathname = window.location.pathname.toLowerCase()
   const lower = currentPath.toLowerCase()
-  const isTauri = typeof window !== 'undefined' && Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  const isTauri =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
 
   // Super Admin route (/admin)
-  if (lower.startsWith('/admin') || lower.includes('#/admin')) {
+  if (pathname.startsWith('/admin') || lower.includes('#/admin')) {
     return <AdminPanel />
   }
 
   // Shop Owner Web Panel (/shop-panel) or explicit dashboard mode
-  if (lower.startsWith('/shop-panel') || lower.includes('#dashboard') || lower.includes('mode=dashboard')) {
+  if (pathname.startsWith('/shop-panel') || lower.includes('#dashboard') || lower.includes('mode=dashboard')) {
     return <App />
   }
 
-  // Check if previewing portal from Tauri desktop app
-  if (lower.includes('preview-portal') || lower.includes('preview-upload') || lower.includes('#portal')) {
-    return <CustomerUploadPortal />
-  }
-
-  // Check customer portal web routes: /portal, /upload, /shop, ?shop=
+  // Customer QR Upload Portal routes (/upload, /portal, /shop, ?shop=..., preview)
+  const hasShopQuery = new URLSearchParams(window.location.search).has('shop')
   const isCustomerRoute =
-    lower.includes('/portal') ||
-    lower.includes('/upload') ||
-    lower.includes('/shop') ||
-    lower.includes('shop=')
+    pathname.startsWith('/upload') ||
+    pathname.startsWith('/portal') ||
+    pathname.startsWith('/shop') ||
+    lower.includes('preview-portal') ||
+    lower.includes('preview-upload') ||
+    lower.includes('#portal') ||
+    hasShopQuery
 
-  // In non-Tauri web environment (Vercel / Mobile Browser), default to Customer Portal
-  if (!isTauri) {
-    return <CustomerUploadPortal />
-  }
-
-  // In Tauri desktop app with customer route
   if (isCustomerRoute) {
     return <CustomerUploadPortal />
   }
 
-  // Default in Tauri Desktop App is the Shopkeeper Dashboard
-  return <App />
+  // In Tauri Desktop App, default is the Shopkeeper Dashboard
+  if (isTauri) {
+    return <App />
+  }
+
+  // Web Marketing, Tools & Content Routes (nearbyprint.in)
+  return (
+    <Suspense fallback={<PageFallback />}>
+      {pathname.startsWith('/tools') ? (
+        <ToolsPage />
+      ) : pathname.startsWith('/download') ? (
+        <DownloadPage />
+      ) : pathname.startsWith('/guides') ? (
+        <GuidesPage />
+      ) : pathname.startsWith('/help') ? (
+        <HelpPage />
+      ) : pathname.startsWith('/privacy-policy') ? (
+        <LegalPage type="privacy" />
+      ) : pathname.startsWith('/terms') ? (
+        <LegalPage type="terms" />
+      ) : pathname.startsWith('/about') ? (
+        <LegalPage type="about" />
+      ) : (
+        <HomePage />
+      )}
+    </Suspense>
+  )
 }
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
