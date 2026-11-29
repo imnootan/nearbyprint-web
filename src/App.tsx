@@ -159,29 +159,14 @@ function HostOption({
   )
 }
 
+const PERMANENT_PUBLIC_URL = 'https://nearbyprint.in'
+
 function getDefaultPublicUrl(): string {
-  const envUrl = (import.meta as unknown as { env?: { VITE_PUBLIC_SITE_URL?: string } }).env?.VITE_PUBLIC_SITE_URL?.trim()
-  if (envUrl) return envUrl.replace(/\/$/, '')
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    return window.location.origin.replace(/\/$/, '')
-  }
-  return ''
+  return PERMANENT_PUBLIC_URL
 }
 
-function sanitizePublicUrl(url: string | null | undefined): string {
-  const fallback = getDefaultPublicUrl()
-  if (!url) return fallback
-  const trimmed = url.trim()
-  if (
-    !trimmed ||
-    trimmed.includes('127.0.0.1') ||
-    trimmed.includes('localhost') ||
-    trimmed.includes(':1420') ||
-    trimmed.includes('nearbyprint-web.vercel.app')
-  ) {
-    return fallback
-  }
-  return trimmed.replace(/\/$/, '')
+function sanitizePublicUrl(_url: string | null | undefined): string {
+  return PERMANENT_PUBLIC_URL
 }
 
 export default function App() {
@@ -2309,15 +2294,19 @@ export default function App() {
               </div>
 
               <div>
-                <label className="font-semibold block mb-1">Public Web App Domain</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-semibold">Public Web App Domain</label>
+                  <span className="text-[10px] font-bold text-amber-500 inline-flex items-center gap-1">
+                    <Lock className="w-2.5 h-2.5" /> Locked
+                  </span>
+                </div>
                 <Input
-                  value={publicAppUrl}
-                  onChange={e => setPublicAppUrl(e.target.value)}
-                  placeholder={getDefaultPublicUrl() || 'https://nearbyprint.in'}
-                  className="font-mono text-xs"
+                  value={PERMANENT_PUBLIC_URL}
+                  disabled
+                  className="font-mono text-xs opacity-70 cursor-not-allowed"
                 />
                 <span className="text-[11px] text-muted-foreground mt-0.5 block">
-                  Your live public deployment URL (defaults to VITE_PUBLIC_SITE_URL or current origin).
+                  Permanent customer portal domain.
                 </span>
               </div>
             </div>
@@ -2500,15 +2489,16 @@ export default function App() {
                   </div>
 
                   <div className="flex flex-col gap-1.5">
-                    <label className="font-semibold text-foreground text-xs">Public Customer Portal Domain</label>
+                    <div className="flex items-center justify-between">
+                      <label className="font-semibold text-foreground text-xs">Public Customer Portal Domain</label>
+                      <span className="text-[10px] font-bold text-amber-500 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                        <Lock className="w-2.5 h-2.5" /> Locked
+                      </span>
+                    </div>
                     <Input
-                      value={publicAppUrl}
-                      onChange={e => {
-                        const val = e.target.value
-                        setPublicAppUrl(val)
-                        localStorage.setItem('nearby_public_app_url', val)
-                      }}
-                      className="font-mono text-xs"
+                      value={PERMANENT_PUBLIC_URL}
+                      disabled
+                      className="font-mono text-xs opacity-70 cursor-not-allowed"
                     />
                   </div>
 
