@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase, ShopRecord, isShopLive } from './supabaseClient'
 import { Point2D, detectCardCorners, warpPerspectiveTransform } from './lib/cardDetector'
+import { LogoLoader } from './components/LogoLoader'
 
 // -------------------------------------------------------------
 // Bilingual Localization (Professional English & Pure Hindi)
@@ -1348,13 +1349,8 @@ export default function CustomerUploadPortal() {
 
   if (isInitialLoading) {
     return (
-      <div className="min-h-screen bg-[#090d16] flex flex-col items-center justify-center gap-6 px-4">
-        <div className="w-[88px] h-[88px] rounded-[22px] bg-white flex items-center justify-center shadow-2xl">
-          <div className="loader"></div>
-        </div>
-        <div className="text-slate-400 text-xs font-semibold tracking-wider uppercase">
-          {t.portalTitle}
-        </div>
+      <div className="min-h-screen bg-[#090d16] flex flex-col items-center justify-center px-4">
+        <LogoLoader size={160} label={t.portalTitle} />
       </div>
     )
   }

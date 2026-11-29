@@ -46,28 +46,110 @@
   }
 }
 
-/* HTML: <div class="loader"></div> */
-.loader {
-  width: 12px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #000;
-  color: #000;
-  clip-path: inset(-220%);
-  animation: l28 2s infinite linear;
+/* NearbyPrint 4-Quadrant Logo Loader */
+.np-loader-wrapper {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
 }
-@keyframes l28 {
-  0%  {box-shadow:0 0 0 0   , 40px 0,-40px 0,0 40px,0 -40px}
-  10% {box-shadow:0 0 0 0   , 12px 0,-40px 0,0 40px,0 -40px}
-  20% {box-shadow:0 0 0 4px , 0px  0,-40px 0,0 40px,0 -40px}
-  30% {box-shadow:0 0 0 4px , 0px  0,-12px 0,0 40px,0 -40px}
-  40% {box-shadow:0 0 0 8px , 0px  0,  0px 0,0 40px,0 -40px}
-  50% {box-shadow:0 0 0 8px , 0px  0,  0px 0,0 12px,0 -40px}
-  60% {box-shadow:0 0 0 12px, 0px  0,  0px 0,0  0px,0 -40px}
-  70% {box-shadow:0 0 0 12px, 0px  0,  0px 0,0  0px,0 -12px}
-  80% {box-shadow:0 0 0 16px, 0px  0,  0px 0,0  0px,0  0px }
-  90%,
-  100%{box-shadow:0 0 0 0   , 40px 0,-40px 0,0 40px,0 -40px}
+
+.np-glow-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  padding: 6px;
+  background: conic-gradient(
+    from 0deg,
+    #ff5a5f,
+    #ffd54f,
+    #00bfa5,
+    #38bdf8,
+    #8b5cf6,
+    #ff5a5f
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: npRotateRing 1.8s linear infinite;
+  filter: drop-shadow(0 0 10px rgba(0, 191, 165, 0.35));
+}
+
+.np-logo-grid {
+  width: 164px;
+  height: 164px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 10px;
+  z-index: 2;
+}
+
+.np-tile {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  animation: npTilePulse 2s infinite ease-in-out;
+}
+
+.np-tile-printer {
+  background-color: #ef5350;
+  border-radius: 18px 4px 4px 4px;
+  animation-delay: 0s;
+}
+
+.np-tile-location {
+  background-color: #00b894;
+  border-radius: 4px 18px 4px 4px;
+  animation-delay: 0.25s;
+}
+
+.np-tile-mobile {
+  background-color: #f1c438;
+  border-radius: 4px 4px 4px 18px;
+  animation-delay: 0.75s;
+}
+
+.np-tile-secure {
+  background-color: #ff7a59;
+  border-radius: 4px 4px 18px 4px;
+  animation-delay: 0.5s;
+}
+
+.np-tile svg {
+  width: 48px;
+  height: 48px;
+}
+
+.np-signal-wave {
+  animation: npWaveBlink 1.5s infinite ease-in-out alternate;
+}
+
+@keyframes npRotateRing {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes npTilePulse {
+  0%, 100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(0.93);
+    filter: brightness(1.08);
+  }
+}
+
+@keyframes npWaveBlink {
+  0% { opacity: 0.35; }
+  100% { opacity: 1; }
 }
 
 /* Standee Print Mode */

@@ -10,6 +10,7 @@ import {
 import type { User } from '@supabase/supabase-js'
 import { supabase, isShopLive } from './supabaseClient'
 import { isAdminEmail } from './config/siteConfig'
+import { LogoLoader } from './components/LogoLoader'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -234,11 +235,8 @@ export default function AdminPanel() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#090d16] flex flex-col items-center justify-center gap-4">
-        <div className="w-[84px] h-[84px] rounded-[20px] bg-white flex items-center justify-center shadow-2xl">
-          <div className="loader"></div>
-        </div>
-        <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Verifying Admin Session…</span>
+      <div className="min-h-screen bg-[#090d16] flex flex-col items-center justify-center">
+        <LogoLoader size={160} label="Verifying Admin Session…" />
       </div>
     )
   }

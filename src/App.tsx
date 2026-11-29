@@ -17,6 +17,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, UnlistenFn } from '@tauri-apps/api/event'
 import { openPath, openUrl } from '@tauri-apps/plugin-opener'
 import { supabase, ShopRecord, CloudPrintJob, deleteTempDoc } from './supabaseClient'
+import { LogoLoader } from './components/LogoLoader'
 
 type JobStatus = 'pending' | 'printing' | 'completed' | 'error' | 'canceled'
 
@@ -1388,11 +1389,12 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center gap-4">
-        <div className="w-[84px] h-[84px] rounded-[20px] bg-white flex items-center justify-center shadow-2xl">
-          <div className="loader"></div>
-        </div>
-        <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Loading NearbyPrint…</span>
+      <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center">
+        <LogoLoader
+          size={160}
+          label="Loading NearbyPrint…"
+          labelClassName="text-xs font-semibold text-muted-foreground uppercase tracking-wider"
+        />
       </div>
     )
   }

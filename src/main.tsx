@@ -4,6 +4,7 @@ import App from './App'
 import CustomerUploadPortal from './CustomerUploadPortal'
 import AdminPanel from './AdminPanel'
 import AdminRoute from './components/AdminRoute'
+import { LogoLoader } from './components/LogoLoader'
 import './index.css'
 
 // Lazy-load marketing, tools, and content pages so /upload stays ultra-fast
@@ -16,8 +17,12 @@ const LegalPage = lazy(() => import('./pages/LegalPage'))
 
 function PageFallback() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-white text-slate-500 text-xs font-medium">
-      Loading NearbyPrint…
+    <div className="min-h-screen flex items-center justify-center bg-white">
+      <LogoLoader
+        size={140}
+        label="Loading NearbyPrint…"
+        labelClassName="text-xs font-semibold tracking-wider uppercase text-slate-500"
+      />
     </div>
   )
 }
