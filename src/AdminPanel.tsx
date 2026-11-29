@@ -9,12 +9,12 @@ import {
 } from 'recharts'
 import type { User } from '@supabase/supabase-js'
 import { supabase, isShopLive } from './supabaseClient'
+import { isAdminEmail } from './config/siteConfig'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
 function isSuperAdminUser(user: User | null | undefined): boolean {
-  if (!user) return false
-  return user.app_metadata?.role === 'super_admin'
+  return Boolean(user && isAdminEmail(user.email))
 }
 
 type AdminShopRow = {
