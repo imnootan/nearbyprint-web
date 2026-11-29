@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import CustomerUploadPortal from './CustomerUploadPortal'
 import AdminPanel from './AdminPanel'
+import AdminRoute from './components/AdminRoute'
 import './index.css'
 
 // Lazy-load marketing, tools, and content pages so /upload stays ultra-fast
@@ -46,11 +47,26 @@ function RootRouter() {
 
   // Super Admin route (/admin)
   if (pathname.startsWith('/admin') || lower.includes('#/admin')) {
-    return <AdminPanel />
+    return (
+      <AdminRoute>
+        <AdminPanel />
+      </AdminRoute>
+    )
   }
 
-  // Shop Owner Web Panel (/shop-panel) or explicit dashboard mode
-  if (pathname.startsWith('/shop-panel') || lower.includes('#dashboard') || lower.includes('mode=dashboard')) {
+  // Shop Owner Web Panel (/shop-panel), explicit dashboard mode, or OAuth callback (#access_token / ?code)
+  const searchParams = new URLSearchParams(window.location.search)
+  const hasAuthCallback =
+    lower.includes('access_token=') ||
+    lower.includes('refresh_token=') ||
+    searchParams.has('code')
+
+  if (
+    pathname.startsWith('/shop-panel') ||
+    lower.includes('#dashboard') ||
+    lower.includes('mode=dashboard') ||
+    hasAuthCallback
+  ) {
     return <App />
   }
 
