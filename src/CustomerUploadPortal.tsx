@@ -1364,9 +1364,7 @@ export default function CustomerUploadPortal() {
       {/* Top Header */}
       <header className="bg-[#131b2e] border-b border-[#1e293b] sticky top-0 z-30 px-4 py-3 flex items-center justify-between shadow-sm">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-base shadow-sm">
-            🖨️
-          </div>
+          <img src="/logo.png" alt="NearbyPrint" className="w-8 h-8 rounded-lg shadow-sm object-contain bg-white p-0.5" />
           <div>
             <div className="font-bold text-sm leading-tight text-white flex items-center gap-1.5">
               <span>{t.portalTitle}</span>

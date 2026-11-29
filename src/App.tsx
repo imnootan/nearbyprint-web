@@ -1417,9 +1417,7 @@ export default function App() {
       <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
         <div className="w-full max-w-sm bg-card border border-border rounded-2xl p-6 shadow-2xl flex flex-col gap-5 text-center">
           <div className="flex flex-col items-center gap-3">
-            <div className="p-3 bg-indigo-500/15 text-indigo-500 rounded-2xl border border-indigo-500/30">
-              <Printer className="w-8 h-8" />
-            </div>
+            <img src="/logo.png" alt="NearbyPrint Logo" className="w-16 h-16 rounded-2xl shadow-md object-contain bg-white p-1" />
             <div>
               <div className="flex items-center justify-center gap-2">
                 <h1 className="text-xl font-bold tracking-tight">NearbyPrint</h1>
@@ -1554,9 +1552,7 @@ export default function App() {
       {/* Header */}
       <header className="flex items-center justify-between px-6 py-3.5 border-b border-border bg-card/60 backdrop-blur-md sticky top-0 z-30">
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-primary/10 rounded-xl text-primary">
-            <Printer className="w-5 h-5" />
-          </div>
+          <img src="/logo.png" alt="NearbyPrint" className="w-9 h-9 rounded-xl shadow-sm object-contain bg-white p-0.5" />
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-bold tracking-tight">NearbyPrint</h1>
