@@ -105,20 +105,22 @@ export default function HelpPage() {
                 Support NearbyPrint — Scan to Pay
               </h2>
 
-              <div className="mt-5 rounded-2xl border border-black/[0.08] bg-[#fbfbfd] p-4 shadow-inner">
-                {!qrImgError ? (
-                  <img
-                    src={siteConfig.support.qrImagePath}
-                    alt="Support NearbyPrint UPI QR"
-                    onError={() => setQrImgError(true)}
-                    className="h-44 w-44 rounded-xl object-contain bg-white"
-                  />
-                ) : (
-                  <div className="h-44 w-44 rounded-xl bg-white border border-dashed border-black/15 flex flex-col items-center justify-center p-4 text-xs text-[#6e6e73]">
-                    <QrCode className="h-10 w-10 text-[#0071e3] mb-2 opacity-70" />
-                    <span>QR Image (`public/donate-qr.png`)</span>
-                  </div>
-                )}
+              <div className="mt-5 rounded-3xl bg-gradient-to-br from-indigo-500/10 via-[#fbfbfd] to-purple-500/10 p-3 ring-1 ring-black/[0.06] shadow-sm transition-transform duration-300 hover:scale-[1.02]">
+                <div className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-black/[0.04]">
+                  {!qrImgError ? (
+                    <img
+                      src={siteConfig.support.qrImagePath}
+                      alt="Support NearbyPrint UPI QR"
+                      onError={() => setQrImgError(true)}
+                      className="w-52 max-h-64 rounded-xl object-contain bg-white mx-auto"
+                    />
+                  ) : (
+                    <div className="h-44 w-44 rounded-xl bg-white border border-dashed border-black/15 flex flex-col items-center justify-center p-4 text-xs text-[#6e6e73]">
+                      <QrCode className="h-10 w-10 text-[#0071e3] mb-2 opacity-70" />
+                      <span>QR Image (`public/donate-qr.png`)</span>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="mt-4 flex items-center gap-2 rounded-full border border-black/10 bg-[#fbfbfd] px-3.5 py-1.5">

@@ -2798,20 +2798,22 @@ export default function App() {
                   <span className="text-xs font-bold text-foreground">
                     Support NearbyPrint — Scan to Pay
                   </span>
-                  <div className="p-2 bg-white rounded-xl border border-border shadow-sm">
-                    {!qrImgError ? (
-                      <img
-                        src={siteConfig.support.qrImagePath}
-                        alt="Support NearbyPrint UPI QR"
-                        onError={() => setQrImgError(true)}
-                        className="w-28 h-28 object-contain rounded-lg"
-                      />
-                    ) : (
-                      <div className="w-28 h-28 flex flex-col items-center justify-center text-[10px] text-slate-500 border border-dashed border-slate-300 rounded-lg p-2">
-                        <QrCode className="w-6 h-6 text-indigo-500 mb-1" />
-                        <span>public/donate-qr.png</span>
-                      </div>
-                    )}
+                  <div className="p-2 rounded-2xl bg-gradient-to-br from-indigo-500/15 via-white to-purple-500/15 border border-border shadow-md">
+                    <div className="p-2 bg-white rounded-xl shadow-sm">
+                      {!qrImgError ? (
+                        <img
+                          src={siteConfig.support.qrImagePath}
+                          alt="Support NearbyPrint UPI QR"
+                          onError={() => setQrImgError(true)}
+                          className="w-36 max-h-48 object-contain rounded-lg mx-auto"
+                        />
+                      ) : (
+                        <div className="w-28 h-28 flex flex-col items-center justify-center text-[10px] text-slate-500 border border-dashed border-slate-300 rounded-lg p-2">
+                          <QrCode className="w-6 h-6 text-indigo-500 mb-1" />
+                          <span>public/donate-qr.png</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-center gap-1.5 bg-background border border-border rounded-full px-2.5 py-1">
                     <span className="font-mono text-[11px] font-semibold select-all">{siteConfig.support.upiId}</span>
