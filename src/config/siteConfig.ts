@@ -5,11 +5,15 @@ export const siteConfig = {
   creator: {
     name: 'Nootan Kumar',
     role: 'Creator & Lead Developer',
-    email: 'imnootan@gmail.com',
-    githubUrl: 'https://github.com/imnootan/nearbyprint-web',
+    email: 'imnootan@outlook.in',
+    githubUrl: 'https://github.com/imnootan',
     githubHandle: '@imnootan',
-    instagramHandle: '@withnootan',
-    instagramUrl: 'https://instagram.com/withnootan',
+    instagramHandle: '@imnootan',
+    instagramUrl: 'https://instagram.com/imnootan',
+  },
+  support: {
+    upiId: 'nootan@ybl',
+    qrImagePath: '/donate-qr.png',
   },
   github: {
     repoOwner: 'imnootan',

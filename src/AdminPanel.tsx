@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   ShieldCheck, Store, Printer, Activity, Calendar, Lock, LogOut,
-  RefreshCw, Search, AlertTriangle, BarChart3, ArrowUpDown, ArrowUp, ArrowDown, Trophy
+  RefreshCw, Search, AlertTriangle, BarChart3, ArrowUpDown, ArrowUp, ArrowDown, Trophy,
+  Heart, Trash2, UserPlus
 } from 'lucide-react'
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid,
   Tooltip
 } from 'recharts'
 import type { User } from '@supabase/supabase-js'
-import { supabase, isShopLive } from './supabaseClient'
+import { supabase, isShopLive, SupporterRecord } from './supabaseClient'
 import { isAdminEmail } from './config/siteConfig'
 import { LogoLoader } from './components/LogoLoader'
 import { Button } from '@/components/ui/button'
@@ -48,6 +49,13 @@ export default function AdminPanel() {
   const [isLoadingData, setIsLoadingData] = useState(false)
   const [dataError, setDataError] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
+
+  // Supporters Management
+  const [supporters, setSupporters] = useState<SupporterRecord[]>([])
+  const [supporterName, setSupporterName] = useState('')
+  const [supporterShopCity, setSupporterShopCity] = useState('')
+  const [isSavingSupporter, setIsSavingSupporter] = useState(false)
+  const [supporterError, setSupporterError] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline'>('all')
   const [sortBy, setSortBy] = useState<'shop_name' | 'live' | 'todayPrints' | 'totalPrints'>('totalPrints')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
@@ -102,6 +110,12 @@ export default function AdminPanel() {
 
       if (jobsRes.error) throw jobsRes.error
       setJobs((jobsRes.data || []) as AdminJobMeta[])
+
+      const { data: supData } = await supabase
+        .from('supporters')
+        .select('id, name, shop_or_city, created_at')
+        .order('created_at', { ascending: false })
+      if (supData) setSupporters(supData as SupporterRecord[])
     } catch (err: unknown) {
       console.error('Admin fetch error:', err)
       setDataError(err instanceof Error ? err.message : String(err))
@@ -145,6 +159,46 @@ export default function AdminPanel() {
     await supabase.auth.signOut()
     setCurrentUser(null)
     setPasswordInput('')
+  }
+
+  const handleAddSupporter = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!supporterName.trim() || isSavingSupporter) return
+    setSupporterError('')
+    setIsSavingSupporter(true)
+    try {
+      const { data, error } = await supabase
+        .from('supporters')
+        .insert([
+          {
+            name: supporterName.trim(),
+            shop_or_city: supporterShopCity.trim() || null,
+          },
+        ])
+        .select('id, name, shop_or_city, created_at')
+        .single()
+      if (error) throw error
+      if (data) {
+        setSupporters(prev => [data as SupporterRecord, ...prev])
+      }
+      setSupporterName('')
+      setSupporterShopCity('')
+    } catch (err: unknown) {
+      setSupporterError(err instanceof Error ? err.message : 'Failed to add supporter')
+    } finally {
+      setIsSavingSupporter(false)
+    }
+  }
+
+  const handleDeleteSupporter = async (id: string) => {
+    setSupporterError('')
+    try {
+      const { error } = await supabase.from('supporters').delete().eq('id', id)
+      if (error) throw error
+      setSupporters(prev => prev.filter(s => s.id !== id))
+    } catch (err: unknown) {
+      setSupporterError(err instanceof Error ? err.message : 'Failed to delete supporter')
+    }
   }
 
   // Compute KPIs, 7-Day Daily Volume, and Shop-wise Usage (counts only)
@@ -697,6 +751,80 @@ export default function AdminPanel() {
               </tbody>
             </table>
           </div>
+        </section>
+
+        {/* Manage Supporters Section */}
+        <section className="bg-[#131b2e] border border-[#1e293b] rounded-2xl p-5 flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold flex items-center gap-2">
+                <Heart className="w-4 h-4 text-rose-400 fill-rose-400" />
+                Manage Supporters
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Add donors verified in PhonePe Business to display live on /help and the Desktop App.
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-rose-400 bg-rose-500/10 border border-rose-500/20 px-2.5 py-0.5 rounded-full">
+              {supporters.length} Total
+            </span>
+          </div>
+
+          {supporterError && (
+            <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs">
+              {supporterError}
+            </div>
+          )}
+
+          <form onSubmit={handleAddSupporter} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Input
+              required
+              value={supporterName}
+              onChange={e => setSupporterName(e.target.value)}
+              placeholder="Donor Name (e.g. Amit Verma)"
+              className="bg-[#090d16] border-[#1e293b] text-xs h-9"
+            />
+            <Input
+              value={supporterShopCity}
+              onChange={e => setSupporterShopCity(e.target.value)}
+              placeholder="Shop / City (Optional)"
+              className="bg-[#090d16] border-[#1e293b] text-xs h-9"
+            />
+            <Button
+              type="submit"
+              disabled={isSavingSupporter}
+              className="h-9 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold gap-1.5"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              {isSavingSupporter ? 'Adding…' : 'Add Supporter'}
+            </Button>
+          </form>
+
+          {supporters.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+              {supporters.map(s => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[#1e293b] bg-[#090d16] px-3 py-2.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-100 truncate">{s.name}</div>
+                    {s.shop_or_city && (
+                      <div className="text-[11px] text-slate-400 truncate">{s.shop_or_city}</div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSupporter(s.id)}
+                    title="Remove supporter"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       </main>
     </div>

@@ -35,6 +35,13 @@ export type CloudPrintJob = {
   created_at?: string
 }
 
+export type SupporterRecord = {
+  id: string
+  name: string
+  shop_or_city?: string | null
+  created_at?: string
+}
+
 /**
  * Checks if a shop's desktop app heartbeat is active (within the last 90 seconds).
  */

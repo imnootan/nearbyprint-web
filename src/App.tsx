@@ -6,7 +6,8 @@ import {
   Copy, AlertTriangle, Loader2, FolderOpen, ChevronRight, RefreshCw, Plus, Send,
   QrCode, Globe, ShieldCheck, ShieldAlert, Network, HelpCircle, Palette, Monitor,
   Cloud, Store, ExternalLink, Volume2, Sparkles, CheckCircle2,
-  Lock, LogOut, Mail, Phone, MessageSquare, Laptop, ArrowRightLeft
+  Lock, LogOut, Mail, Phone, MessageSquare, Laptop, ArrowRightLeft,
+  Heart, Github, Instagram
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import { QRCodeSVG } from 'qrcode.react'
@@ -16,7 +17,8 @@ import { Input } from '@/components/ui/input'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, UnlistenFn } from '@tauri-apps/api/event'
 import { openPath, openUrl } from '@tauri-apps/plugin-opener'
-import { supabase, ShopRecord, CloudPrintJob, deleteTempDoc } from './supabaseClient'
+import { supabase, ShopRecord, CloudPrintJob, SupporterRecord, deleteTempDoc } from './supabaseClient'
+import { siteConfig } from './config/siteConfig'
 import { LogoLoader } from './components/LogoLoader'
 
 type JobStatus = 'pending' | 'printing' | 'completed' | 'error' | 'canceled'
@@ -261,6 +263,10 @@ export default function App() {
   const [showQrModal, setShowQrModal] = useState(false)
   const [printStandeeType, setPrintStandeeType] = useState<'cloud' | 'wifi'>('cloud')
   const [showHelpModal, setShowHelpModal] = useState(false)
+  const [supporters, setSupporters] = useState<SupporterRecord[]>([])
+  const [loadingSupporters, setLoadingSupporters] = useState(false)
+  const [copiedUpi, setCopiedUpi] = useState(false)
+  const [qrImgError, setQrImgError] = useState(false)
   const [isRejectingAll, setIsRejectingAll] = useState(false)
   const APP_VERSION = '0.1.0'
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'up-to-date' | 'available' | 'error'>('idle')
@@ -689,6 +695,30 @@ export default function App() {
       unlisten?.()
     }
   }, [isTauri])
+
+  // Load live supporters from Supabase when Help & Support modal opens
+  useEffect(() => {
+    if (!showHelpModal) return
+    let active = true
+    const load = async () => {
+      setLoadingSupporters(true)
+      try {
+        const { data } = await supabase
+          .from('supporters')
+          .select('id, name, shop_or_city, created_at')
+          .order('created_at', { ascending: false })
+        if (active && data) setSupporters(data as SupporterRecord[])
+      } catch {
+        // Ignore if table not migrated yet
+      } finally {
+        if (active) setLoadingSupporters(false)
+      }
+    }
+    load()
+    return () => {
+      active = false
+    }
+  }, [showHelpModal])
 
   // Desktop App Heartbeat: Update shops.last_active_at every 30 seconds while app is open
   useEffect(() => {
@@ -2710,41 +2740,134 @@ export default function App() {
             <div className="p-5 overflow-y-auto flex flex-col gap-4 text-xs">
               <div className="p-4 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex flex-col gap-1.5">
                 <span className="font-bold text-sm text-indigo-500">
-                  NearbyPrint Support — Developed by Nootan Kumar
+                  NearbyPrint Support — Developed by {siteConfig.creator.name}
                 </span>
                 <p className="text-muted-foreground leading-relaxed">
                   Commercial SaaS Print Counter &amp; LAN Printer Bridge for Indian Print Shops &amp; CSC Centers.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <a
-                  href="mailto:imnootan@outlook.in"
-                  className="p-3 rounded-xl bg-muted/40 border border-border hover:border-indigo-500/50 transition-colors flex items-center gap-3"
+                  href={`mailto:${siteConfig.creator.email}`}
+                  className="p-3 rounded-xl bg-muted/40 border border-border hover:border-indigo-500/50 transition-colors flex items-center gap-2.5"
                 >
-                  <div className="p-2 rounded-lg bg-indigo-500/15 text-indigo-500">
+                  <div className="p-2 rounded-lg bg-indigo-500/15 text-indigo-500 shrink-0">
                     <Mail className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <span className="block font-semibold text-foreground">Email Support</span>
-                    <span className="text-[11px] text-indigo-500 font-mono truncate block">imnootan@outlook.in</span>
+                    <span className="block font-semibold text-foreground">Email</span>
+                    <span className="text-[11px] text-indigo-500 font-mono truncate block">{siteConfig.creator.email}</span>
                   </div>
                 </a>
 
                 <a
-                  href="https://instagram.com/withnootan"
+                  href={siteConfig.creator.githubUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="p-3 rounded-xl bg-muted/40 border border-border hover:border-pink-500/50 transition-colors flex items-center gap-3"
+                  className="p-3 rounded-xl bg-muted/40 border border-border hover:border-slate-500/50 transition-colors flex items-center gap-2.5"
                 >
-                  <div className="p-2 rounded-lg bg-pink-500/15 text-pink-500">
-                    <ExternalLink className="w-4 h-4" />
+                  <div className="p-2 rounded-lg bg-slate-500/15 text-foreground shrink-0">
+                    <Github className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block font-semibold text-foreground">GitHub</span>
+                    <span className="text-[11px] text-muted-foreground font-mono truncate block">{siteConfig.creator.githubHandle}</span>
+                  </div>
+                </a>
+
+                <a
+                  href={siteConfig.creator.instagramUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="p-3 rounded-xl bg-muted/40 border border-border hover:border-pink-500/50 transition-colors flex items-center gap-2.5"
+                >
+                  <div className="p-2 rounded-lg bg-pink-500/15 text-pink-500 shrink-0">
+                    <Instagram className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
                     <span className="block font-semibold text-foreground">Instagram</span>
-                    <span className="text-[11px] text-pink-500 font-mono truncate block">@withnootan</span>
+                    <span className="text-[11px] text-pink-500 font-mono truncate block">{siteConfig.creator.instagramHandle}</span>
                   </div>
                 </a>
+              </div>
+
+              {/* Support NearbyPrint — Scan to Pay + Live Supporters */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-4 rounded-xl bg-muted/40 border border-border flex flex-col items-center text-center gap-2.5">
+                  <span className="text-xs font-bold text-foreground">
+                    Support NearbyPrint — Scan to Pay
+                  </span>
+                  <div className="p-2 bg-white rounded-xl border border-border shadow-sm">
+                    {!qrImgError ? (
+                      <img
+                        src={siteConfig.support.qrImagePath}
+                        alt="Support NearbyPrint UPI QR"
+                        onError={() => setQrImgError(true)}
+                        className="w-28 h-28 object-contain rounded-lg"
+                      />
+                    ) : (
+                      <div className="w-28 h-28 flex flex-col items-center justify-center text-[10px] text-slate-500 border border-dashed border-slate-300 rounded-lg p-2">
+                        <QrCode className="w-6 h-6 text-indigo-500 mb-1" />
+                        <span>public/donate-qr.png</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-background border border-border rounded-full px-2.5 py-1">
+                    <span className="font-mono text-[11px] font-semibold select-all">{siteConfig.support.upiId}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(siteConfig.support.upiId)
+                        setCopiedUpi(true)
+                        setTimeout(() => setCopiedUpi(false), 2000)
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white px-2 py-0.5 text-[10px] font-semibold"
+                    >
+                      {copiedUpi ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
+                      {copiedUpi ? 'Copied' : 'Copy UPI ID'}
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground leading-snug">
+                    Scan with any UPI app (PhonePe, GPay, Paytm) to support development.
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-muted/40 border border-border flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-foreground flex items-center gap-1.5">
+                      <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
+                      Our Supporters
+                    </span>
+                    <span className="text-[10px] font-semibold text-rose-500 bg-rose-500/10 px-2 py-0.5 rounded-full">
+                      {supporters.length}
+                    </span>
+                  </div>
+                  <div className="flex-1 overflow-y-auto max-h-44 space-y-1.5 pr-0.5">
+                    {loadingSupporters ? (
+                      <p className="text-[11px] text-muted-foreground py-6 text-center">Loading supporters…</p>
+                    ) : supporters.length === 0 ? (
+                      <p className="text-[11px] text-muted-foreground py-6 text-center">
+                        Supporters will appear here live!
+                      </p>
+                    ) : (
+                      supporters.map(sup => (
+                        <div
+                          key={sup.id}
+                          className="flex items-center justify-between rounded-lg bg-background/70 border border-border/60 px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[11px] text-foreground truncate">{sup.name}</div>
+                            {sup.shop_or_city && (
+                              <div className="text-[10px] text-muted-foreground truncate">{sup.shop_or_city}</div>
+                            )}
+                          </div>
+                          <Heart className="w-3 h-3 text-rose-400 fill-rose-400 shrink-0" />
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="p-3.5 rounded-xl bg-muted/40 border border-border flex flex-col gap-2.5">
